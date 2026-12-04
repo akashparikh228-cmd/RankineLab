@@ -1,17 +1,14 @@
-"""RankineLab: interactive Steam Power Plant Academy.
-Run: streamlit run app.py
-"""
+"""RankineLab V9 | USC AME 310. Run with: streamlit run app.py"""
 
-from dataclasses import replace, asdict
-from zipfile import ZipFile, ZIP_DEFLATED
 import io
 import random
+from dataclasses import replace, asdict
+from zipfile import ZipFile, ZIP_DEFLATED
 
 import pandas as pd
 import plotly.graph_objects as go
 from plotly.subplots import make_subplots
 import streamlit as st
-from streamlit_sortables import sort_items
 
 from rankine_model import (
     Settings,
@@ -24,219 +21,212 @@ from rankine_model import (
 )
 
 # ============================================================
-# RANKINELAB V8
-# AME 310 - ENGINEERING THERMODYNAMICS
-# STREAMLIT STEAM POWER PLANT ACADEMY
+# RANKINELAB V9 - DESIGN SYSTEM
 # ============================================================
 
 st.set_page_config(
-    page_title="RankineLab | Steam Power Academy",
+    page_title="RankineLab | Power Plant Academy",
     page_icon="⚡",
     layout="wide",
-    initial_sidebar_state="expanded",
 )
 
-NAVY = "#090F1B"
-PANEL = "#142238"
-INK = "#EFF6FF"
-SOFT = "#9AB0CB"
-CYAN = "#47D4F0"
-BLUE = "#6196FF"
-ORANGE = "#FFA461"
-GREEN = "#49DCAA"
-PINK = "#FF6E89"
-GRID = "#283A51"
+BG = "#09111F"
+PANEL = "#122238"
+EDGE = "#294561"
+CYAN = "#61E3E8"
+BLUE = "#78A9FF"
+ORANGE = "#FFB16D"
+GREEN = "#57DEB1"
+INK = "#EDF6FF"
 
-COMPONENTS = [
-    "Pump",
-    "Boiler",
-    "Turbine",
-    "Condenser",
-]
+PARTS = ("Pump", "Boiler", "Turbine", "Condenser")
 
-PALETTE = {
-    "Pump": BLUE,
-    "Boiler": ORANGE,
-    "Turbine": GREEN,
-    "Condenser": CYAN,
-}
+C = dict(zip(PARTS, (BLUE, ORANGE, GREEN, CYAN)))
 
-INPUTS = {
-    "boiler_kpa": (
-        "Boiler pressure · kPa",
-        3000., 15000., 100.
-    ),
-    "condenser_kpa": (
-        "Condenser pressure · kPa",
-        5., 50., 0.5
-    ),
-    "inlet_c": (
-        "Turbine inlet · °C",
-        360., 600., 5.
-    ),
-    "flow_kg_s": (
-        "Steam flow · kg/s",
-        1., 200., 1.
-    ),
-    "turbine_eff": (
-        "Turbine isentropic efficiency",
-        .60, 1., .01
-    ),
-    "pump_eff": (
-        "Pump isentropic efficiency",
-        .60, 1., .01
-    ),
-}
+LOCATIONS = (
+    "Lower left",
+    "Upper left",
+    "Upper right",
+    "Lower right",
+)
 
 LESSONS = {
     "Pump": (
-        "Raise the liquid pressure",
-        "The pump raises saturated-liquid water from "
-        "condenser pressure to boiler pressure. It consumes "
-        "a relatively small amount of work.",
+        "Pressure rises",
+        "The pump takes saturated liquid from condenser "
+        "pressure to boiler pressure. It needs work input.",
         r"w_p=h_2-h_1",
-        "Increasing pump efficiency reduces the pump work "
-        "required for the same pressure rise.",
+        "Pumping liquid needs relatively little specific work.",
     ),
     "Boiler": (
-        "Add heat at high pressure",
-        "The boiler adds heat at nearly constant pressure "
-        "until the working fluid is superheated steam.",
+        "Heat enters",
+        "The boiler adds heat at high pressure until "
+        "the working fluid reaches the superheated "
+        "turbine inlet.",
         r"q_{in}=h_3-h_2",
-        "Superheating generally increases turbine work "
-        "and can improve exhaust dryness.",
+        "More superheat can change efficiency, power, "
+        "and turbine exit moisture.",
     ),
     "Turbine": (
-        "Convert steam energy to shaft work",
-        "The turbine expands high-pressure steam, turning "
-        "its enthalpy drop into shaft work.",
+        "Shaft work is produced",
+        "Expanding steam releases enthalpy to the "
+        "turbine shaft. Irreversibilities reduce useful work.",
         r"w_t=h_3-h_4",
-        "Turbine irreversibility reduces available work; "
-        "a wet exit can create erosion concerns.",
+        "Efficiency and exhaust quality must both "
+        "be considered.",
     ),
     "Condenser": (
-        "Reject heat and close the loop",
-        "The condenser removes exhaust-steam energy at "
-        "low pressure until liquid exits and returns "
-        "to the pump.",
+        "Waste heat leaves",
+        "The condenser rejects heat at low pressure "
+        "and returns the steam to saturated liquid.",
         r"q_{out}=h_4-h_1",
-        "Lower condenser pressure can increase efficiency, "
-        "but cooling-water feasibility must be checked.",
+        "Condenser pressure depends partly on cooling "
+        "conditions.",
     ),
 }
-
-# ============================================================
-# DESIGN SYSTEM
-# ============================================================
 
 st.markdown(
     """
     <style>
     .stApp {
         background: radial-gradient(
-            ellipse at top right,
-            #152e45 0%,
-            #090f1b 55%
+            ellipse at 85% 0%,
+            #183854 0%,
+            #09111f 53%
         );
-        color: #eff6ff;
+        color: #edf6ff;
     }
 
     [data-testid="stSidebar"] {
-        background: #101b2c;
-        border-right: 1px solid #2b4058;
+        background: #0c192b;
+        border-right: 1px solid #2c435d;
     }
 
     .block-container {
-        max-width: 1560px;
-        padding-top: 1.2rem;
+        max-width: 1420px;
+        padding-top: 1.4rem;
         padding-bottom: 3rem;
     }
 
     h1, h2, h3 {
-        letter-spacing: -.03em;
+        letter-spacing: -.035em;
     }
 
-    div[data-testid="stMetric"] {
+    [data-testid="stMetric"] {
         background: linear-gradient(
-            130deg, #1b3047, #121e31
+            140deg,
+            #192f49,
+            #112137
         );
-        padding: 16px;
-        border: 1px solid #35506c;
-        border-radius: 15px;
+        padding: 14px;
+        border: 1px solid #335575;
+        border-radius: 14px;
     }
 
-    div[data-testid="stMetricValue"] {
-        color: #60d9eb;
-        font-weight: 800;
+    [data-testid="stMetricValue"] {
+        color: #64e1eb;
+        font-size: 1.7rem;
     }
 
-    .stButton button {
-        border-radius: 10px;
+    .stButton > button {
+        border-radius: 12px;
+        min-height: 2.9rem;
         font-weight: 700;
-        min-height: 2.5rem;
+        border: 1px solid #3a5876;
     }
 
-    .stButton button[kind="primary"] {
+    .stButton > button[kind="primary"] {
         background: linear-gradient(
-            90deg, #3477df, #1c9eb0
+            100deg,
+            #316cda,
+            #169ca9
         );
         border: 0;
     }
 
     .hero {
+        border: 1px solid #37627c;
         background: linear-gradient(
-            110deg, #1a3b5b, #15243a 75%
+            112deg,
+            #193c60,
+            #122238 72%
         );
-        border: 1px solid #355671;
         border-radius: 19px;
-        padding: 25px 30px;
-        margin-bottom: 18px;
+        padding: 26px 30px;
+        margin: 4px 0 23px;
     }
 
     .hero h1 {
-        font-size: clamp(27px, 4vw, 46px);
-        color: #f1f8ff;
-        margin: 7px 0;
+        color: #f4faff;
+        font-size: clamp(30px, 4vw, 49px);
+        margin: 8px 0;
     }
 
     .hero p {
-        color: #b6cde1;
+        color: #b9cee2;
         margin: 0;
     }
 
     .kicker {
-        font-size: 11px;
-        letter-spacing: .14em;
-        color: #65ddeb;
+        color: #77e3ee;
         font-weight: 800;
-    }
-
-    .panel {
-        background: #142238;
-        padding: 17px;
-        border: 1px solid #334b65;
-        border-radius: 13px;
-        margin-bottom: 12px;
-    }
-
-    .panel small {
-        color: #9ab0cb;
+        letter-spacing: .17em;
+        font-size: 11px;
     }
 
     .pill {
-        border: 1px solid #468c91;
-        border-radius: 20px;
-        color: #78e1e0;
-        padding: 5px 11px;
         display: inline-block;
+        padding: 6px 11px;
+        border: 1px solid #3b6d82;
+        border-radius: 25px;
+        margin: 14px 6px 0 0;
+        color: #9fe8ee;
         font-size: 11px;
         font-weight: 700;
-        margin-top: 12px;
     }
 
-    [data-testid="stDataFrame"] {
-        border-radius: 12px;
-        overflow: hidden;
+    .info-panel {
+        border: 1px solid #324d69;
+        background: #142740;
+        border-radius: 15px;
+        padding: 17px 20px;
+        margin: 10px 0 18px;
+    }
+
+    .pipe {
+        color: #66dce9;
+        text-align: center;
+        font-weight: 800;
+        font-size: 26px;
+        letter-spacing: 5px;
+        margin: 1px 0 9px;
+    }
+
+    .cycle-side {
+        height: 90px;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        color: #73dce9;
+        font-size: 36px;
+        font-weight: 800;
+    }
+
+    .cycle-mid {
+        height: 90px;
+        text-align: center;
+        display: flex;
+        flex-direction: column;
+        justify-content: center;
+        align-items: center;
+        color: #ddebf5;
+        background: #102239;
+        border: 1px solid #2b4a64;
+        border-radius: 13px;
+    }
+
+    [data-testid="stAlert"] {
+        border-radius: 11px;
     }
     </style>
     """,
@@ -247,41 +237,40 @@ st.markdown(
 # SESSION STATE
 # ============================================================
 
-if "settings" not in st.session_state:
-    st.session_state.settings = Settings()
-
-defaults = {
+DEFAULTS = {
+    "settings": Settings(),
     "case_a": Settings(),
     "case_b": replace(Settings(), inlet_c=550),
     "completed": set(),
+    "board": [None] * 4,
+    "selected": None,
     "tour": 0,
-    "shift": 0,
     "fault": 0,
-    "build_rev": 0,
-    "build_completed": False,
-    "build_board": None,
-    "run": True,
+    "shift": 0,
+    "lesson_open": None,
 }
 
-for key, value in defaults.items():
-    if key not in st.session_state:
-        st.session_state[key] = value
+for k, v in DEFAULTS.items():
+    if k not in st.session_state:
+        st.session_state[k] = v
 
 # ============================================================
-# LEARNING POPUPS
+# EDUCATIONAL POP-UPS
 # ============================================================
 
-@st.dialog("What you learned", width="large")
-def teaching_popup(title, body, equation=None):
+@st.dialog("Engineering insight", width="large")
+def teaching(part):
+    title, desc, equation, takeaway = LESSONS[part]
 
-    st.markdown("### " + title)
-    st.write(body)
+    st.caption(part.upper() + " / COMPONENT EXPLAINED")
+    st.header(title)
+    st.write(desc)
+    st.latex(equation)
 
-    if equation:
-        st.latex(equation)
+    st.info("**What you learned:** " + takeaway)
 
     if st.button(
-        "Continue",
+        "Continue learning",
         type="primary",
         use_container_width=True,
     ):
@@ -289,66 +278,62 @@ def teaching_popup(title, body, equation=None):
 
 
 @st.dialog("Mission accomplished", width="large")
-def celebration(title, body):
-
-    st.success(title)
-    st.markdown("### Engineering takeaway")
-    st.write(body)
+def success(title, insight):
+    st.header("🏆 " + title)
+    st.success("Engineering requirements satisfied")
+    st.subheader("What you learned")
+    st.write(insight)
 
     if st.button(
-        "Back to the laboratory",
+        "Back to the lab",
         type="primary",
         use_container_width=True,
     ):
         st.rerun()
 
 
-def completed(n, title, lesson):
-
-    st.session_state.completed.add(n)
-    celebration(title, lesson)
+def win(number, title, insight):
+    st.session_state.completed.add(number)
+    success(title, insight)
 
 # ============================================================
-# CHART STYLING
+# PLOTLY CHART STYLING
 # ============================================================
 
-def style(fig, height=390):
-
+def style(fig, height=410):
     fig.update_layout(
         height=height,
         paper_bgcolor=PANEL,
         plot_bgcolor=PANEL,
-        font=dict(color=INK, size=12),
+        font=dict(color=INK),
         margin=dict(
             l=35,
             r=22,
-            t=45,
-            b=42
+            t=40,
+            b=40,
         ),
+        xaxis=dict(gridcolor="#263d55"),
+        yaxis=dict(gridcolor="#263d55"),
         legend=dict(
             orientation="h",
-            y=-0.18
-        ),
-        xaxis=dict(
-            gridcolor=GRID,
-            zeroline=False
-        ),
-        yaxis=dict(
-            gridcolor=GRID,
-            zeroline=False
+            y=-.23,
         ),
     )
-
     return fig
 
 # ============================================================
-# POWER PLANT DIAGRAM
+# CORRECT RANKINE POWER PLANT SCHEMATIC
 # ============================================================
 
-def graph(r=None, slots=None, focus=None):
-
-    if slots is None:
-        slots = COMPONENTS
+def schematic(r=None, focus=None):
+    """
+    Correct flow:
+    Pump (bottom left)
+      -> Boiler (top left)
+      -> Turbine (top right)
+      -> Condenser (bottom right)
+      -> Pump.
+    """
 
     xy = [
         (1, 1),
@@ -357,20 +342,20 @@ def graph(r=None, slots=None, focus=None):
         (9, 1),
     ]
 
-    f = go.Figure()
+    fig = go.Figure()
 
-    # Connecting steam pipes
-    for i, (a, b) in enumerate(
-        zip(xy, xy[1:] + xy[:1])
-    ):
+    # Connected flow lines
+    for i in range(4):
+        a = xy[i]
+        b = xy[(i + 1) % 4]
 
-        f.add_trace(
+        fig.add_trace(
             go.Scatter(
                 x=[a[0], b[0]],
                 y=[a[1], b[1]],
                 mode="lines",
                 line=dict(
-                    color="#2586a5",
+                    color="#228ca4",
                     width=12,
                 ),
                 hoverinfo="skip",
@@ -378,78 +363,53 @@ def graph(r=None, slots=None, focus=None):
             )
         )
 
-        mx = (a[0] + b[0]) / 2
-        my = (a[1] + b[1]) / 2
-
-        f.add_annotation(
-            x=mx,
-            y=my,
+        fig.add_annotation(
+            x=(a[0] + b[0]) / 2,
+            y=(a[1] + b[1]) / 2,
             text=["▲", "▶", "▼", "◀"][i],
             showarrow=False,
             font=dict(
-                color="#b8f1ff",
+                color=CYAN,
                 size=23,
             ),
         )
 
-    # Four power plant components
-    for i, (x, y) in enumerate(xy):
+    # Four components
+    for i, (xx, yy) in enumerate(xy):
+        name = PARTS[i]
+        on = focus is None or focus == i
 
-        name = slots[i]
-        color = PALETTE.get(name, "#17283d")
-
-        if focus is not None and i != focus:
-            color = "#213248"
-
-        f.add_shape(
+        fig.add_shape(
             type="rect",
-            x0=x - 1.26,
-            y0=y - .64,
-            x1=x + 1.26,
-            y1=y + .64,
-            fillcolor=color,
+            x0=xx - 1.35,
+            x1=xx + 1.35,
+            y0=yy - .65,
+            y1=yy + .65,
+            fillcolor=(
+                C[name] if on else "#20324a"
+            ),
             line=dict(
-                color=(
-                    "#c4e5ef"
-                    if name
-                    else "#78a5bc"
-                ),
+                color="#c5f0fa",
                 width=2,
-                dash=(
-                    "solid"
-                    if name
-                    else "dash"
-                ),
             ),
         )
 
-        label = (
-            "<b>" + name.upper() + "</b>"
-            if name
-            else f"<b>EMPTY {i+1}</b>"
-        )
-
-        text_color = (
-            "#0b2136"
-            if name and focus is None
-            and name != "Pump"
-            else "#f3faff"
-        )
-
-        f.add_annotation(
-            x=x,
-            y=y + .12,
-            text=label,
+        fig.add_annotation(
+            x=xx,
+            y=yy + .12,
+            text="<b>" + name.upper() + "</b>",
             showarrow=False,
             font=dict(
-                color=text_color,
+                color=(
+                    "#0b2238" if on else INK
+                ),
                 size=15,
             ),
         )
 
-        f.add_annotation(
-            x=x,
-            y=y - .3,
+        fig.add_annotation(
+            x=xx,
+            y=yy - .31,
             text=[
                 "1 → 2",
                 "2 → 3",
@@ -459,189 +419,47 @@ def graph(r=None, slots=None, focus=None):
             showarrow=False,
             font=dict(
                 color=(
-                    "#111a29"
-                    if name and focus is None
-                    and name != "Pump"
-                    else "#b4cfe4"
+                    "#0b2238" if on else INK
                 ),
                 size=11,
             ),
         )
 
-    f.add_annotation(
+    fig.add_annotation(
         x=5,
-        y=3.5,
-        text="<b>STEAM POWER PLANT</b>",
+        y=3.45,
+        text="<b>RANKINE POWER CYCLE</b>",
         showarrow=False,
         font=dict(
             color=INK,
-            size=22,
+            size=20,
         ),
     )
 
-    center_text = (
-        f"{r.net_power_mw:.2f} MW"
-        f"  |  {100*r.efficiency:.2f}%"
-        if r
-        else "PLACE ALL FOUR COMPONENTS"
-    )
-
-    f.add_annotation(
-        x=5,
-        y=2.8,
-        text=center_text,
-        showarrow=False,
-        font=dict(
-            color=CYAN,
-            size=16,
-        ),
-    )
-
-    # Illustrative flow particles
-    if r is not None and focus is None:
-
-        path = [
-            (1, 1),
-            (1, 5),
-            (9, 5),
-            (9, 1),
-            (1, 1),
-        ]
-
-        def position(progress):
-
-            t = (progress % 1.0) * 4
-            segment = min(int(t), 3)
-            u = t - segment
-
-            ax, ay = path[segment]
-            bx, by = path[segment + 1]
-
-            return (
-                ax + (bx - ax) * u,
-                ay + (by - ay) * u,
-            )
-
-        px, py = zip(
-            *[
-                position(j / 4)
-                for j in range(4)
-            ]
+    if r is not None:
+        fig.add_annotation(
+            x=5,
+            y=2.85,
+            text=(
+                f"{r.net_power_mw:.2f} MW"
+                f"  /  {r.efficiency:.2%}"
+            ),
+            showarrow=False,
+            font=dict(
+                color=CYAN,
+                size=15,
+            ),
         )
 
-        f.add_trace(
-            go.Scatter(
-                x=px,
-                y=py,
-                mode="markers",
-                marker=dict(
-                    size=12,
-                    color="#EFFFFF",
-                    line=dict(
-                        color=CYAN,
-                        width=2,
-                    ),
-                ),
-                hoverinfo="skip",
-                showlegend=False,
-            )
-        )
-
-        frames = []
-
-        for k in range(24):
-
-            positions = [
-                position(j / 4 + k / 24)
-                for j in range(4)
-            ]
-
-            frames.append(
-                go.Frame(
-                    data=[
-                        go.Scatter(
-                            x=[
-                                p[0]
-                                for p in positions
-                            ],
-                            y=[
-                                p[1]
-                                for p in positions
-                            ],
-                            mode="markers",
-                            marker=dict(
-                                size=12,
-                                color="#EFFFFF",
-                                line=dict(
-                                    color=CYAN,
-                                    width=2,
-                                ),
-                            ),
-                        )
-                    ],
-                    traces=[4],
-                    name=str(k),
-                )
-            )
-
-        f.frames = frames
-
-        f.update_layout(
-            updatemenus=[
-                dict(
-                    type="buttons",
-                    showactive=False,
-                    x=.03,
-                    y=.03,
-                    xanchor="left",
-                    yanchor="bottom",
-                    buttons=[
-                        dict(
-                            label="▶ Animate flow",
-                            method="animate",
-                            args=[
-                                None,
-                                dict(
-                                    frame=dict(
-                                        duration=95,
-                                        redraw=True,
-                                    ),
-                                    transition=dict(
-                                        duration=0
-                                    ),
-                                    fromcurrent=True,
-                                    mode="immediate",
-                                ),
-                            ],
-                        ),
-                        dict(
-                            label="Ⅱ Pause",
-                            method="animate",
-                            args=[
-                                [None],
-                                dict(
-                                    frame=dict(
-                                        duration=0,
-                                        redraw=False,
-                                    ),
-                                    mode="immediate",
-                                ),
-                            ],
-                        ),
-                    ],
-                )
-            ]
-        )
-
-    f.update_layout(
-        height=425,
+    fig.update_layout(
+        height=410,
         paper_bgcolor=PANEL,
         plot_bgcolor=PANEL,
         margin=dict(
-            l=8,
-            r=8,
-            t=8,
-            b=8,
+            l=10,
+            r=10,
+            t=10,
+            b=10,
         ),
         xaxis=dict(
             visible=False,
@@ -650,189 +468,160 @@ def graph(r=None, slots=None, focus=None):
         ),
         yaxis=dict(
             visible=False,
-            range=[-.3, 6.5],
+            range=[-.5, 6.5],
             fixedrange=True,
         ),
         showlegend=False,
         dragmode=False,
     )
 
-    return f
+    return fig
 
 # ============================================================
-# TEMPERATURE-ENTROPY DIAGRAM
+# T-S DIAGRAM
 # ============================================================
 
 @st.cache_data(show_spinner=False)
-def dome_cache():
-
+def dome():
     return saturation_dome(105)
 
 
 @st.cache_data(show_spinner=False)
-def paths_cache(x):
+def paths(settings):
+    return cycle_paths(settings, 30)
 
-    return cycle_paths(x, 30)
 
+def ts_plot(settings, result):
+    fig = go.Figure()
+    d = dome()
 
-def ts_chart(x, r):
-
-    f = go.Figure()
-    dome = dome_cache()
-
-    if dome:
-
-        for idx, label in [
-            (0, "Sat. liquid"),
-            (1, "Sat. vapor"),
-        ]:
-
-            f.add_trace(
-                go.Scatter(
-                    x=[
-                        d[idx]
-                        for d in dome
-                    ],
-                    y=[
-                        d[2]
-                        for d in dome
-                    ],
-                    mode="lines",
-                    name=label,
-                    line=dict(
-                        color="#3f89a6",
-                        width=2,
-                    ),
-                )
+    for index, label in [
+        (0, "Saturated liquid"),
+        (1, "Saturated vapor"),
+    ]:
+        fig.add_trace(
+            go.Scatter(
+                x=[p[index] for p in d],
+                y=[p[2] for p in d],
+                mode="lines",
+                name=label,
+                line=dict(
+                    color="#4c90a8",
+                    width=2,
+                ),
             )
+        )
 
     try:
-
-        for name, points in paths_cache(x).items():
-
-            f.add_trace(
+        for name, points in paths(settings).items():
+            fig.add_trace(
                 go.Scatter(
-                    x=[
-                        v[0]
-                        for v in points
-                    ],
-                    y=[
-                        v[1]
-                        for v in points
-                    ],
+                    x=[p[0] for p in points],
+                    y=[p[1] for p in points],
                     mode="lines",
                     name=name,
                     line=dict(
-                        color=PALETTE[name],
+                        color=C[name],
                         width=3,
                     ),
                 )
             )
 
     except (ValueError, RuntimeError) as exc:
-
         st.caption(
-            "Illustrative process paths unavailable: "
+            "Intermediate process path unavailable: "
             + str(exc)
         )
 
-    f.add_trace(
+    fig.add_trace(
         go.Scatter(
             x=[
-                q.entropy_kj_kgk
-                for q in r.states
+                s.entropy_kj_kgk
+                for s in result.states
             ],
             y=[
-                q.temperature_c
-                for q in r.states
+                s.temperature_c
+                for s in result.states
             ],
             mode="markers+text",
             text=["1", "2", "3", "4"],
             textposition="top right",
             name="States",
             marker=dict(
-                color="white",
                 size=9,
+                color="#ffffff",
             ),
         )
     )
 
-    f.update_xaxes(
-        title="Specific entropy, kJ/(kg·K)"
+    fig.update_xaxes(
+        title="Specific entropy (kJ/kg·K)"
+    )
+    fig.update_yaxes(
+        title="Temperature (°C)"
     )
 
-    f.update_yaxes(
-        title="Temperature, °C"
-    )
-
-    return style(f, 425)
+    return style(fig, 410)
 
 # ============================================================
-# METRICS AND WARNINGS
+# PERFORMANCE METRICS
 # ============================================================
 
 def metrics(r):
+    quality = r.states[3].quality
 
-    cols = st.columns(5)
-
-    values = [
+    items = [
         (
-            "NET OUTPUT",
-            f"{r.net_power_mw:.2f} MW"
+            "NET POWER",
+            f"{r.net_power_mw:.2f} MW",
         ),
         (
-            "THERMAL EFF.",
-            f"{r.efficiency*100:.2f}%"
+            "EFFICIENCY",
+            f"{r.efficiency*100:.2f}%",
         ),
         (
             "TURBINE",
-            f"{r.turbine_power_mw:.2f} MW"
+            f"{r.turbine_power_mw:.2f} MW",
         ),
         (
             "BACK-WORK",
-            f"{r.back_work_ratio*100:.2f}%"
+            f"{r.back_work_ratio*100:.2f}%",
         ),
         (
             "EXHAUST",
             (
-                f"{r.states[3].quality:.3f}"
-                if r.states[3].quality is not None
-                else "Superheated"
+                f"x = {quality:.3f}"
+                if quality is not None
+                else "Single-phase"
             ),
         ),
     ]
 
-    for col, (label, value) in zip(
-        cols,
-        values,
+    for col, (label, val) in zip(
+        st.columns(5),
+        items,
     ):
-
-        col.metric(label, value)
-
-
-def show_notes(r):
-
-    for note in r.warnings:
-        st.warning(note)
+        col.metric(label, val)
 
 # ============================================================
 # SIDEBAR AND OPERATING CONTROLS
 # ============================================================
 
-def controls():
+def plant_controls():
+    current = st.session_state.settings
 
     st.sidebar.markdown(
-        '<span class="kicker">USC / AME 310</span>',
+        "<span class='kicker'>USC · AME 310</span>",
         unsafe_allow_html=True,
     )
 
     st.sidebar.title("⚡ RANKINELAB")
 
-    menu = st.sidebar.radio(
-        "Explore",
+    page = st.sidebar.radio(
+        "Navigation",
         [
             "Control Room",
-            "Build the Cycle",
+            "Build the Plant",
             "Mission Academy",
             "Guided Tour",
             "Compare",
@@ -845,229 +634,202 @@ def controls():
     st.sidebar.divider()
 
     with st.sidebar.expander(
-        "OPERATING CONSOLE",
-        expanded=(menu == "Control Room"),
+        "OPERATING CONTROLS",
+        expanded=page == "Control Room",
     ):
 
-        with st.form("operating_form"):
+        with st.form("controls"):
+            boiler = st.number_input(
+                "Boiler pressure (kPa)",
+                3000.,
+                15000.,
+                float(current.boiler_kpa),
+                100.,
+            )
 
-            values = {}
+            condenser = st.number_input(
+                "Condenser pressure (kPa)",
+                5.,
+                50.,
+                float(current.condenser_kpa),
+                .5,
+            )
 
-            for k, (
-                label,
-                lo,
-                hi,
-                step,
-            ) in INPUTS.items():
+            inlet = st.number_input(
+                "Turbine inlet (°C)",
+                360.,
+                600.,
+                float(current.inlet_c),
+                5.,
+            )
 
-                v = getattr(
-                    st.session_state.settings,
-                    k,
-                )
+            flow = st.number_input(
+                "Steam flow (kg/s)",
+                1.,
+                200.,
+                float(current.flow_kg_s),
+                1.,
+            )
 
-                if k in (
-                    "turbine_eff",
-                    "pump_eff",
-                ):
+            turbine = st.slider(
+                "Turbine efficiency (%)",
+                60,
+                100,
+                int(current.turbine_eff * 100),
+            )
 
-                    values[k] = (
-                        st.slider(
-                            label,
-                            60,
-                            100,
-                            int(round(v * 100)),
-                            key="field_" + k,
-                        ) / 100
-                    )
+            pump = st.slider(
+                "Pump efficiency (%)",
+                60,
+                100,
+                int(current.pump_eff * 100),
+            )
 
-                else:
-
-                    values[k] = st.number_input(
-                        label,
-                        min_value=lo,
-                        max_value=hi,
-                        value=float(v),
-                        step=step,
-                        key="field_" + k,
-                    )
-
-            if st.form_submit_button(
+            apply = st.form_submit_button(
                 "Apply & recalculate",
                 type="primary",
                 use_container_width=True,
-            ):
+            )
+
+            if apply:
+                new = Settings(
+                    boiler,
+                    condenser,
+                    inlet,
+                    flow,
+                    turbine / 100,
+                    pump / 100,
+                )
 
                 try:
-
-                    trial = Settings(**values)
-                    solve(trial)
-
-                    st.session_state.settings = trial
+                    solve(new)
+                    st.session_state.settings = new
                     st.rerun()
 
                 except (
                     ValueError,
                     RuntimeError,
                 ) as exc:
-
                     st.error(str(exc))
 
         if st.button(
-            "Reset reference cycle",
+            "Reset baseline",
             use_container_width=True,
         ):
-
             st.session_state.settings = Settings()
-
-            for k in INPUTS:
-                st.session_state.pop(
-                    "field_" + k,
-                    None,
-                )
-
             st.rerun()
 
     st.sidebar.progress(
         len(st.session_state.completed) / 6,
         text=(
-            "Mission progress: "
+            "Academy progress: "
             f"{len(st.session_state.completed)}/6"
         ),
     )
 
     st.sidebar.caption(
-        "Steady-flow, pure water · IAPWS-IF97"
+        "Real-water steam properties · IAPWS-IF97"
     )
 
-    return menu
+    return page
 
 
-menu = controls()
+page = plant_controls()
 
 try:
-
     x = st.session_state.settings
     r = solve(x)
 
 except (ValueError, RuntimeError) as exc:
-
     st.error(
-        "Invalid operating point: "
+        "Plant cannot run at these conditions: "
         + str(exc)
     )
-
     st.stop()
 
 # ============================================================
-# MAIN HEADER
+# MAIN WEBSITE HEADER
 # ============================================================
 
 st.markdown(
     """
-    <div class="hero">
-      <span class="kicker">
-        RANKINELAB / POWER PLANT ACADEMY
-      </span>
+    <div class='hero'>
+        <span class='kicker'>
+            RANKINELAB / VIRTUAL POWER PLANT ACADEMY
+        </span>
 
-      <h1>Engineer the power of steam.</h1>
+        <h1>Engineer the power of steam.</h1>
 
-      <p>
-        Explore the cycle. Operate a virtual plant.
-        Solve engineering challenges using real
-        steam properties.
-      </p>
+        <p>
+            Operate your plant, build the Rankine cycle,
+            run experiments, and solve six engineering missions.
+        </p>
 
-      <span class="pill">IAPWS-IF97</span>
-      &nbsp;
-      <span class="pill">6 MISSIONS</span>
-      &nbsp;
-      <span class="pill">LIVE CALCULATIONS</span>
+        <span class='pill'>STEAM PROPERTY MODEL</span>
+        <span class='pill'>FOUR-STATE CYCLE</span>
+        <span class='pill'>SIX MISSIONS</span>
     </div>
     """,
     unsafe_allow_html=True,
 )
 
 # ============================================================
-# PAGE 1 - CONTROL ROOM
+# PAGE 1: CONTROL ROOM
 # ============================================================
 
-if menu == "Control Room":
+if page == "Control Room":
 
     st.subheader(
-        "Live plant performance"
+        "Live performance dashboard"
     )
 
     metrics(r)
-    show_notes(r)
 
-    c1, c2 = st.columns(
-        [1.08, 1]
-    )
+    for warning in r.warnings:
+        st.warning(warning)
 
-    with c1:
+    left, right = st.columns([1.1, 1])
 
+    with left:
         st.markdown(
-            "#### Power cycle · four connected devices"
+            "#### Working-fluid flow"
         )
 
         st.plotly_chart(
-            graph(r),
+            schematic(r),
             use_container_width=True,
             config={
                 "displayModeBar": False
             },
         )
 
-        st.caption(
-            "Arrows show working-fluid circulation. "
-            "These are steady-state results, not a "
-            "time-dependent startup calculation."
-        )
-
-    with c2:
-
+    with right:
         st.markdown(
             "#### Temperature–entropy diagram"
         )
 
         st.plotly_chart(
-            ts_chart(x, r),
+            ts_plot(x, r),
             use_container_width=True,
         )
 
-        st.caption(
-            "Intermediate pump and turbine curves "
-            "are illustrative constant-efficiency paths. "
-            "Endpoints are calculated thermodynamic states."
-        )
-
     st.markdown(
-        "#### Explore the equipment"
+        "#### Understand each machine"
     )
 
-    buttons = st.columns(4)
-
-    for col, name in zip(
-        buttons,
-        COMPONENTS,
+    for col, part in zip(
+        st.columns(4),
+        PARTS,
     ):
-
         if col.button(
-            name + " · Learn",
-            key="learn_" + name,
+            "Explore " + part,
+            key="learn_" + part,
             use_container_width=True,
         ):
-
-            title, body, eq, insight = LESSONS[name]
-
-            teaching_popup(
-                title,
-                body + "\n\n" + insight,
-                eq,
-            )
+            teaching(part)
 
     st.markdown(
-        "#### State-property table"
+        "#### State properties"
     )
 
     df = pd.DataFrame(
@@ -1079,7 +841,7 @@ if menu == "Control Room":
             "temperature_c": "T (°C)",
             "enthalpy_kj_kg": "h (kJ/kg)",
             "entropy_kj_kgk": "s (kJ/kg·K)",
-            "quality": "x",
+            "quality": "Quality x",
             "phase": "Phase",
         }
     )
@@ -1091,595 +853,642 @@ if menu == "Control Room":
     )
 
     st.download_button(
-        "Export states CSV",
+        "Download four states CSV",
         df.to_csv(index=False),
-        file_name="rankine_states.csv",
-        mime="text/csv",
+        "rankine_states.csv",
+        "text/csv",
     )
 
-    st.markdown(
-        "#### Energy transfers"
-    )
+    cols = st.columns(4)
 
-    m1, m2, m3, m4 = st.columns(4)
-
-    for col, title, value in zip(
-        [m1, m2, m3, m4],
+    for col, title, val in zip(
+        cols,
         [
-            "Heat in",
-            "Heat out",
+            "Heat added",
+            "Heat rejected",
+            "Turbine work",
             "Pump input",
-            "Turbine output",
         ],
         [
             r.heat_in_mw,
             r.heat_out_mw,
-            r.pump_power_mw,
             r.turbine_power_mw,
+            r.pump_power_mw,
         ],
     ):
-
         col.metric(
             title,
-            f"{value:.2f} MW",
+            f"{val:.2f} MW",
         )
 
     with st.expander(
-        "Calculate steam flow from a net-power target"
+        "Steam needed for a target net power"
     ):
-
         target = st.number_input(
-            "Target net power · MW",
-            min_value=1.,
-            max_value=200.,
-            value=45.,
-            step=1.,
+            "Target net MW",
+            1.,
+            200.,
+            45.,
+            1.,
         )
 
-        target_flow = required_flow(
+        needed = required_flow(
             target,
             x,
         )
 
         st.metric(
-            "Required flow at current cycle conditions",
-            f"{target_flow:.2f} kg/s",
+            "Required flow",
+            f"{needed:.2f} kg/s",
         )
 
-        if target_flow > 200:
-
+        if needed > 200:
             st.warning(
-                "Required flow exceeds modeled "
-                "200 kg/s range."
+                "Required flow exceeds the "
+                "configured model range."
             )
 
 # ============================================================
-# PAGE 2 - BUILD THE CYCLE
+# PAGE 2: BUILD THE PLANT
 # ============================================================
 
-elif menu == "Build the Cycle":
+elif page == "Build the Plant":
 
-    st.markdown(
-        "### Mission 04 · Assemble a complete Rankine cycle"
+    st.caption(
+        "MISSION 04 · INTERACTIVE POWER PLANT CONSTRUCTION"
+    )
+
+    st.header(
+        "Assemble the actual Rankine cycle"
     )
 
     st.write(
-        "Follow the arrows starting at the lower-left "
-        "pump position. Drag exactly one component "
-        "from the equipment bay into each of the "
-        "four labeled slots. The slots map to the "
-        "schematic above them."
+        "Select a component from the equipment tray, "
+        "then click the blank machine position on the "
+        "cycle to install it. Each position is an "
+        "interactive part of the diagram, not a "
+        "separate drag list."
     )
 
-    if st.session_state.build_board is None:
+    # --------------------------------------------------------
+    # EQUIPMENT TRAY
+    # --------------------------------------------------------
 
-        locations = [
-            "LOWER LEFT",
-            "UPPER LEFT",
-            "UPPER RIGHT",
-            "LOWER RIGHT",
-        ]
+    st.markdown(
+        "#### 1 / Choose a component"
+    )
 
-        st.session_state.build_board = [
-            {
-                "header": f"SLOT {i+1} · {loc}",
-                "items": [],
-            }
-            for i, loc in enumerate(locations)
-        ] + [
-            {
-                "header": "EQUIPMENT BAY · DRAG FROM HERE",
-                "items": [
-                    "Turbine",
-                    "Condenser",
-                    "Pump",
-                    "Boiler",
-                ],
-            }
-        ]
+    tray = st.columns(4)
 
-    board = st.session_state.build_board
+    for col, part in zip(tray, PARTS):
 
-    placed = [
-        box["items"][0]
-        if len(box["items"]) == 1
-        else None
-        for box in board[:4]
-    ]
+        installed = (
+            part in st.session_state.board
+        )
 
-    st.plotly_chart(
-        graph(
-            slots=placed,
-            r=(
-                r
-                if st.session_state.build_completed
-                else None
+        label = (
+            ("✓ " if installed else "＋ ")
+            + part
+        )
+
+        if col.button(
+            label,
+            key="tray_" + part,
+            disabled=installed,
+            use_container_width=True,
+            type=(
+                "primary"
+                if st.session_state.selected == part
+                else "secondary"
             ),
-        ),
-        use_container_width=True,
-        config={
-            "displayModeBar": False
-        },
+        ):
+            st.session_state.selected = part
+            st.rerun()
+
+    if st.session_state.selected:
+
+        st.info(
+            f"Selected: **{st.session_state.selected}**. "
+            "Click one of the four machine positions "
+            "below to install it."
+        )
+
+    else:
+
+        st.caption(
+            "Select an available component above, "
+            "then choose a machine position."
+        )
+
+    # --------------------------------------------------------
+    # INTERACTIVE CYCLE DIAGRAM
+    # --------------------------------------------------------
+
+    st.markdown(
+        "#### 2 / Complete the closed-loop schematic"
     )
 
     st.markdown(
         """
-        <div class="panel">
-          <b>ASSEMBLY BAY</b>
-          <p>
-            Drag parts into the four numbered zones.
-            Return any extra parts to the equipment bay.
-            The drawing updates when Streamlit receives
-            your new placements.
-          </p>
+        <div class='info-panel'>
+            <span class='kicker'>
+                RANKINE CYCLE · CLOCKWISE FLOW
+            </span>
         </div>
         """,
         unsafe_allow_html=True,
     )
 
-    custom_css = """
-    .sortable-component {
-        background: transparent !important;
-        color: #eef7ff !important;
-    }
+    def slot(index):
 
-    .sortable-container {
-        background: #16273c !important;
-        border: 2px dashed #4c89a4 !important;
-        border-radius: 12px !important;
-        margin: 7px 0 !important;
-        padding: 9px !important;
-        min-height: 65px !important;
-    }
+        name = st.session_state.board[index]
 
-    .sortable-container-header {
-        background: transparent !important;
-        color: #8cdeef !important;
-        font-weight: 700 !important;
-        font-size: 13px !important;
-    }
-
-    .sortable-container-body {
-        background: transparent !important;
-        min-height: 27px !important;
-    }
-
-    .sortable-item {
-        background: #2b6797 !important;
-        border: 1px solid #80dcf3 !important;
-        color: white !important;
-        border-radius: 9px !important;
-        padding: 10px !important;
-        margin: 5px !important;
-        font-weight: 700 !important;
-        cursor: grab !important;
-    }
-    """
-
-    updated = sort_items(
-        board,
-        multi_containers=True,
-        custom_style=custom_css,
-        key=(
-            "build_"
-            + str(st.session_state.build_rev)
-        ),
-    )
-
-    st.session_state.build_board = updated
-
-    left, right = st.columns(2)
-
-    if left.button(
-        "Verify assembly",
-        type="primary",
-        use_container_width=True,
-    ):
-
-        invalid = (
-            any(
-                len(q["items"]) != 1
-                for q in updated[:4]
-            )
-            or len(updated[4]["items"]) != 0
+        display = (
+            name.upper()
+            if name
+            else "+ INSTALL COMPONENT"
         )
 
-        if invalid:
+        state = [
+            "STATE 1 → 2",
+            "STATE 2 → 3",
+            "STATE 3 → 4",
+            "STATE 4 → 1",
+        ][index]
 
-            st.error(
-                "Every cycle slot needs exactly one part "
-                "and the equipment bay must be empty."
-            )
+        st.caption(
+            f"POSITION {index+1:02d} · "
+            f"{LOCATIONS[index].upper()} · "
+            f"{state}"
+        )
 
-        else:
+        if st.button(
+            display,
+            key=f"direct_slot_{index}",
+            use_container_width=True,
+            type=(
+                "primary"
+                if name
+                else "secondary"
+            ),
+        ):
 
-            attempt = [
-                q["items"][0]
-                for q in updated[:4]
-            ]
+            if st.session_state.selected:
 
-            correct = sum(
-                a == b
-                for a, b in zip(
-                    attempt,
-                    COMPONENTS,
+                new_part = (
+                    st.session_state.selected
                 )
-            )
 
-            if correct == 4:
+                st.session_state.board = [
+                    None if item == new_part else item
+                    for item in st.session_state.board
+                ]
 
-                st.session_state.build_completed = True
+                st.session_state.board[index] = new_part
 
-                completed(
-                    4,
-                    "Your Rankine plant is correctly assembled.",
-                    "The pump pressurizes liquid, the boiler "
-                    "adds heat, the turbine extracts shaft "
-                    "work, and the condenser rejects heat. "
-                    "The cycle returns to its starting state.",
-                )
+                st.session_state.selected = None
+
+                st.rerun()
+
+            elif name:
+
+                st.session_state.board[index] = None
+
+                st.rerun()
 
             else:
 
-                st.warning(
-                    f"{correct}/4 slots are correct. "
-                    "Hint: saturated liquid first "
-                    "enters the pump."
+                st.toast(
+                    "Select a component "
+                    "from the tray first."
                 )
 
-    if right.button(
-        "Reset assembly",
-        use_container_width=True,
-    ):
+    # The layout below follows the actual flow:
+    #
+    #       BOILER ---> TURBINE
+    #         ^           |
+    #         |           v
+    #        PUMP <--- CONDENSER
+    #
+    # Slot positions match this exact layout.
 
-        st.session_state.build_board = None
-        st.session_state.build_completed = False
-        st.session_state.build_rev += 1
+    top = st.columns([1, 1, 1])
 
-        st.rerun()
+    with top[0]:
+        slot(1)
 
-    if st.session_state.build_completed:
-
-        st.success(
-            "Plant assembled! Explore each component "
-            "to unlock the underlying equations."
+    with top[1]:
+        st.markdown(
+            "<div class='pipe'>━━━━━━ ➜</div>",
+            unsafe_allow_html=True,
         )
 
-        cols = st.columns(4)
+    with top[2]:
+        slot(2)
 
-        for col, name in zip(
-            cols,
-            COMPONENTS,
-        ):
+    middle = st.columns([1, 2, 1])
 
-            if col.button(
-                "Study " + name,
-                key="assembly_" + name,
-                use_container_width=True,
-            ):
-
-                h, b, e, takeaway = LESSONS[name]
-
-                teaching_popup(
-                    h,
-                    b + "\n\n" + takeaway,
-                    e,
-                )
-
-# ============================================================
-# PAGE 3 - SIX ENGINEERING MISSIONS
-# ============================================================
-
-elif menu == "Mission Academy":
-
-    st.markdown(
-        "### Six engineering missions"
-    )
-
-    catalog = [
-        (
-            "01",
-            "Power Delivery",
-            "Meet electrical demand within a flow cap",
-        ),
-        (
-            "02",
-            "Efficiency Challenge",
-            "Increase efficiency without an "
-            "excessively wet exhaust",
-        ),
-        (
-            "03",
-            "Balanced Plant",
-            "Meet power, efficiency, quality, "
-            "and flow limits",
-        ),
-        (
-            "04",
-            "Build the Plant",
-            "Assemble and understand the four machines",
-        ),
-        (
-            "05",
-            "Fault Detective",
-            "Compare sensors and identify a malfunction",
-        ),
-        (
-            "06",
-            "Operator Shift",
-            "Respond to three successive operating demands",
-        ),
-    ]
-
-    tiles = st.columns(3)
-
-    for i, (number, name, desc) in enumerate(catalog):
-
-        status = (
-            "COMPLETE"
-            if i + 1 in st.session_state.completed
-            else "READY"
+    with middle[0]:
+        st.markdown(
+            "<div class='cycle-side'>↑</div>",
+            unsafe_allow_html=True,
         )
 
-        tiles[i % 3].markdown(
+    with middle[1]:
+
+        filled = sum(
+            part is not None
+            for part in st.session_state.board
+        )
+
+        st.markdown(
             f"""
-            <div class="panel">
-              <span class="kicker">
-                MISSION {number} · {status}
-              </span>
-              <h4>{name}</h4>
-              <small>{desc}</small>
+            <div class='cycle-mid'>
+                <b>STEAM POWER CYCLE</b>
+                <span style='color:#8bb4d2;font-size:13px'>
+                    {filled} / 4 machines installed
+                </span>
             </div>
             """,
             unsafe_allow_html=True,
         )
 
-    mission = st.selectbox(
-        "Select challenge",
-        list(range(1, 7)),
-        format_func=lambda n: catalog[n-1][1],
+    with middle[2]:
+        st.markdown(
+            "<div class='cycle-side'>↓</div>",
+            unsafe_allow_html=True,
+        )
+
+    bottom = st.columns([1, 1, 1])
+
+    with bottom[0]:
+        slot(0)
+
+    with bottom[1]:
+        st.markdown(
+            "<div class='pipe'>⬅ ━━━━━━</div>",
+            unsafe_allow_html=True,
+        )
+
+    with bottom[2]:
+        slot(3)
+
+    st.caption(
+        "Click an installed machine when no tray "
+        "component is selected to remove it. "
+        "To replace one, select another part first."
     )
 
-    if mission == 4:
+    # --------------------------------------------------------
+    # VERIFY AND RESET
+    # --------------------------------------------------------
+
+    b1, b2 = st.columns([3, 1])
+
+    if b1.button(
+        "VERIFY POWER PLANT",
+        type="primary",
+        use_container_width=True,
+    ):
+
+        board = st.session_state.board
+
+        if any(
+            part is None
+            for part in board
+        ):
+
+            st.error(
+                "Install all four machines before "
+                "verifying your plant."
+            )
+
+        elif board == list(PARTS):
+
+            win(
+                4,
+                "Cycle assembled correctly",
+                "Steam leaves the condenser as saturated "
+                "liquid, passes through the pump and boiler, "
+                "expands through the turbine, then condenses "
+                "and returns to state 1. You connected all "
+                "four energy-transfer processes in their "
+                "correct order.",
+            )
+
+        else:
+
+            number = sum(
+                a == b
+                for a, b in zip(
+                    board,
+                    PARTS,
+                )
+            )
+
+            st.warning(
+                f"{number} of 4 positions are correct. "
+                "Hint: liquid from the condenser enters "
+                "the pump before the boiler. Select a "
+                "placed machine to remove it and revise "
+                "the cycle."
+            )
+
+    if b2.button(
+        "Reset build",
+        use_container_width=True,
+    ):
+
+        st.session_state.board = [None] * 4
+
+        st.session_state.selected = None
+
+        st.rerun()
+
+    if 4 in st.session_state.completed:
+
+        st.success(
+            "Mission complete! Explore what each "
+            "component contributes."
+        )
+
+        for col, part in zip(
+            st.columns(4),
+            PARTS,
+        ):
+
+            if col.button(
+                "Lesson: " + part,
+                key="post_" + part,
+                use_container_width=True,
+            ):
+
+                teaching(part)
+
+# ============================================================
+# PAGE 3: SIX MISSIONS
+# ============================================================
+
+elif page == "Mission Academy":
+
+    st.header(
+        "Engineering mission academy"
+    )
+
+    challenges = [
+        "Power delivery",
+        "Improve efficiency",
+        "Balanced optimization",
+        "Build the plant",
+        "Fault detective",
+        "Operator shift",
+    ]
+
+    for row in (0, 3):
+
+        cols = st.columns(3)
+
+        for i, col in enumerate(cols, row):
+
+            status = (
+                "COMPLETE ✓"
+                if i + 1 in st.session_state.completed
+                else "READY"
+            )
+
+            col.markdown(
+                f"""
+                <div class='info-panel'>
+                    <span class='kicker'>
+                        MISSION {i+1:02d} · {status}
+                    </span>
+                    <h4>{challenges[i]}</h4>
+                </div>
+                """,
+                unsafe_allow_html=True,
+            )
+
+    choice = st.selectbox(
+        "Choose challenge",
+        range(1, 7),
+        format_func=lambda n: (
+            f"{n:02d} · {challenges[n-1]}"
+        ),
+    )
+
+    # --------------------------------------------------------
+    # CONSTRUCTION MISSION
+    # --------------------------------------------------------
+
+    if choice == 4:
 
         st.info(
-            "Open **Build the Cycle** in the sidebar "
-            "to complete Mission 04."
+            "Use **Build the Plant** in the sidebar. "
+            "The build mission has four clickable "
+            "positions in the flow diagram."
         )
 
     # --------------------------------------------------------
-    # Missions 1-3
+    # POWER, EFFICIENCY, OPTIMIZATION
     # --------------------------------------------------------
 
-    elif mission in (1, 2, 3):
+    elif choice in (1, 2, 3):
 
-        exit_dry = (
-            r.states[3].quality is None
-            or r.states[3].quality >= .85
+        q = r.states[3].quality
+
+        dry = (
+            q is None or q >= .85
         )
 
         checks = {
             1: [
                 (
-                    "Produce ≥45 MW",
+                    "Net power at least 45 MW",
                     r.net_power_mw >= 45,
                 ),
                 (
-                    "Steam flow ≤55 kg/s",
+                    "Steam flow no more than 55 kg/s",
                     x.flow_kg_s <= 55,
                 ),
             ],
 
             2: [
                 (
-                    "Efficiency ≥36%",
+                    "Thermal efficiency at least 36%",
                     r.efficiency >= .36,
                 ),
                 (
-                    "Exhaust quality ≥0.85 or superheated",
-                    exit_dry,
+                    "Exit quality at least 0.85 "
+                    "or superheated",
+                    dry,
                 ),
             ],
 
             3: [
                 (
-                    "Power ≥45 MW",
+                    "Power at least 45 MW",
                     r.net_power_mw >= 45,
                 ),
                 (
-                    "Efficiency ≥36%",
+                    "Efficiency at least 36%",
                     r.efficiency >= .36,
                 ),
                 (
-                    "Quality ≥0.85 or superheated",
-                    exit_dry,
+                    "Exhaust quality acceptable",
+                    dry,
                 ),
                 (
-                    "Flow ≤60 kg/s",
+                    "Flow at most 60 kg/s",
                     x.flow_kg_s <= 60,
                 ),
             ],
-        }[mission]
+        }[choice]
 
         metrics(r)
 
-        st.markdown(
-            "#### Mission requirements"
+        st.subheader(
+            "Performance targets"
         )
 
-        for label, ok in checks:
+        for text, ok in checks:
 
             st.write(
-                ("✅" if ok else "◻️")
-                + " "
-                + label
+                ("✅ " if ok else "⬜ ") + text
             )
 
         if st.button(
-            "Evaluate current plant",
+            "Check mission targets",
             type="primary",
         ):
 
             if all(
-                passed
-                for _, passed in checks
+                v for _, v in checks
             ):
 
-                explanations = {
+                why = {
                     1: (
-                        "At fixed cycle conditions, net power "
-                        "scales with steam mass flow. Flow "
-                        "capacity is still a limiting constraint."
+                        "Power output is specific net work "
+                        "multiplied by steam mass flow. "
+                        "A flow cap creates a genuine "
+                        "operating limit."
                     ),
-                    2: (
-                        "Raising thermal efficiency is useful "
-                        "only if the exhaust state remains "
-                        "within the selected moisture constraint."
-                    ),
-                    3: (
-                        "A strong design balances multiple "
-                        "competing engineering criteria rather "
-                        "than optimizing only one output."
-                    ),
-                }
 
-                completed(
-                    mission,
-                    "All constraints achieved!",
-                    explanations[mission],
+                    2: (
+                        "Thermal efficiency must be "
+                        "balanced against turbine exhaust "
+                        "moisture, not optimized in isolation."
+                    ),
+
+                    3: (
+                        "Good operation requires meeting "
+                        "output, efficiency, moisture and "
+                        "resource limits simultaneously."
+                    ),
+                }[choice]
+
+                win(
+                    choice,
+                    "Challenge passed",
+                    why,
                 )
 
             else:
 
                 st.error(
-                    "Conditions not yet met. Adjust the "
-                    "plant in the sidebar and try again."
+                    "Not all conditions are met. "
+                    "Adjust the controls in the sidebar "
+                    "and try again."
                 )
 
     # --------------------------------------------------------
-    # Mission 5: Fault Detective
+    # FAULT DETECTIVE
     # --------------------------------------------------------
 
-    elif mission == 5:
+    elif choice == 5:
 
         scenarios = [
             (
-                "Turbine wear",
+                "Turbine degradation",
                 replace(
                     Settings(),
                     turbine_eff=.65,
                 ),
-                "Turbine efficiency decreased",
+                "Turbine efficiency fell",
             ),
+
             (
-                "High back-pressure",
+                "High back pressure",
                 replace(
                     Settings(),
                     condenser_kpa=40,
                 ),
-                "Condenser pressure increased",
+                "Condenser pressure rose",
             ),
+
             (
-                "Insufficient superheat",
+                "Reduced superheat",
                 replace(
                     Settings(),
                     inlet_c=390,
                 ),
-                "Turbine inlet temperature decreased",
+                "Inlet temperature fell",
             ),
         ]
 
         if st.button(
-            "Generate new fault"
+            "New fault scenario"
         ):
 
-            st.session_state.fault = random.randrange(3)
+            st.session_state.fault = (
+                random.randrange(3)
+            )
 
-        title, bad, answer = scenarios[
+            st.rerun()
+
+        _, bad, answer = scenarios[
             st.session_state.fault
         ]
 
-        healthy = solve(Settings())
-        damaged = solve(bad)
+        base = solve(Settings())
 
-        st.caption(
-            "DIAGNOSTIC CASE · A plant is underperforming"
-        )
-
-        rows = []
-
-        readings = [
-            (
-                "Boiler pressure (kPa)",
-                8000,
-                8000,
-            ),
-            (
-                "Condenser pressure (kPa)",
-                10,
-                bad.condenser_kpa,
-            ),
-            (
-                "Inlet temperature (°C)",
-                480,
-                bad.inlet_c,
-            ),
-            (
-                "Turbine efficiency (%)",
-                85,
-                bad.turbine_eff * 100,
-            ),
-            (
-                "Net output (MW)",
-                healthy.net_power_mw,
-                damaged.net_power_mw,
-            ),
-            (
-                "Cycle efficiency (%)",
-                healthy.efficiency * 100,
-                damaged.efficiency * 100,
-            ),
-        ]
-
-        for label, healthy_v, bad_v in readings:
-
-            rows.append({
-                "Reading": label,
-                "Reference": healthy_v,
-                "Problem plant": bad_v,
-            })
+        observed = solve(bad)
 
         st.dataframe(
-            pd.DataFrame(rows).round(2),
+            pd.DataFrame({
+                "Reading": [
+                    "Condenser kPa",
+                    "Turbine inlet °C",
+                    "Turbine efficiency %",
+                    "Net power MW",
+                    "Thermal efficiency %",
+                ],
+
+                "Reference": [
+                    10,
+                    480,
+                    85,
+                    base.net_power_mw,
+                    base.efficiency * 100,
+                ],
+
+                "Faulty": [
+                    bad.condenser_kpa,
+                    bad.inlet_c,
+                    bad.turbine_eff * 100,
+                    observed.net_power_mw,
+                    observed.efficiency * 100,
+                ],
+            }).round(3),
+
             hide_index=True,
             use_container_width=True,
         )
 
         guess = st.radio(
-            "Select the underlying cause",
+            "Identify the changed condition",
             [
-                scenario[2]
-                for scenario in scenarios
+                a[2]
+                for a in scenarios
             ],
         )
 
@@ -1690,24 +1499,24 @@ elif menu == "Mission Academy":
 
             if guess == answer:
 
-                completed(
+                win(
                     5,
-                    "Fault located.",
-                    "Comparing a plant against reference "
-                    "sensor readings reveals what changed. "
-                    "A thermodynamic diagnosis should connect "
-                    "that change to power and efficiency.",
+                    "Fault correctly identified",
+                    "Compare sensor readings with a "
+                    "baseline and connect the changed "
+                    "parameter to reduced cycle performance.",
                 )
 
             else:
 
                 st.error(
-                    "Check which measured operating condition "
-                    "differs from the reference."
+                    "Look for the changed operating "
+                    "parameter, then connect it to "
+                    "the performance loss."
                 )
 
     # --------------------------------------------------------
-    # Mission 6: Operator Shift
+    # OPERATOR SHIFT
     # --------------------------------------------------------
 
     else:
@@ -1719,72 +1528,69 @@ elif menu == "Mission Academy":
                 45,
                 0,
             ),
+
             (
                 "Peak demand",
                 55,
                 60,
                 0,
             ),
+
             (
-                "Efficient night operation",
+                "Efficiency shift",
                 0,
                 70,
                 .36,
             ),
         ]
 
-        idx = st.session_state.shift
+        step = st.session_state.shift
 
-        if idx >= 3:
+        if step >= 3:
 
             st.success(
-                "Operator shift complete."
+                "Shift complete. All three operating "
+                "objectives satisfied."
             )
-
-            st.progress(1.)
 
             if st.button(
                 "Restart shift"
             ):
 
                 st.session_state.shift = 0
+
                 st.rerun()
 
         else:
 
-            title, power, maxflow, eff = stages[idx]
-
-            st.progress(idx / 3)
-
-            st.subheader(
-                f"Checkpoint {idx+1} / 3 · {title}"
+            name, power, maxflow, eff = (
+                stages[step]
             )
 
-            description = (
-                f"Flow must remain ≤{maxflow} kg/s. "
+            st.progress(
+                step / 3,
+                text=(
+                    f"CHECKPOINT {step+1} OF 3"
+                    f" · {name}"
+                ),
             )
 
-            if eff == 0:
-
-                description += (
-                    f"Power must be ≥{power} MW."
+            st.write(
+                f"Flow ≤ {maxflow} kg/s. "
+                + (
+                    f"Net power ≥ {power} MW."
+                    if eff == 0
+                    else (
+                        f"Efficiency ≥ {eff:.0%}; "
+                        "exhaust quality ≥ 0.85 "
+                        "or superheated."
+                    )
                 )
+            )
 
-            else:
-
-                description += (
-                    f"Efficiency must be ≥{eff*100:.0f}% "
-                    "and exhaust quality ≥0.85 "
-                    "(or superheated)."
-                )
-
-            st.write(description)
             metrics(r)
 
-            exhaust_ok = (
-                r.states[3].quality is None
-                or r.states[3].quality >= .85
-            )
+            q = r.states[3].quality
 
             ok = (
                 x.flow_kg_s <= maxflow
@@ -1793,13 +1599,15 @@ elif menu == "Mission Academy":
                     if eff == 0
                     else (
                         r.efficiency >= eff
-                        and exhaust_ok
+                        and (
+                            q is None or q >= .85
+                        )
                     )
                 )
             )
 
             if st.button(
-                "Approve operating conditions",
+                "Validate checkpoint",
                 type="primary",
             ):
 
@@ -1810,50 +1618,46 @@ elif menu == "Mission Academy":
                     if st.session_state.shift == 3:
                         st.session_state.completed.add(6)
 
-                    celebration(
+                    success(
                         "Checkpoint passed",
-                        "Operators manage changing demands "
-                        "and equipment constraints. "
-                        "Engineering choices affect total "
-                        "power, efficiency and moisture.",
+                        "Operating targets change over "
+                        "a shift. Adjusting thermodynamic "
+                        "inputs can meet demand while "
+                        "respecting flow and cycle limitations.",
                     )
 
                 else:
 
                     st.error(
-                        "Not within the current "
-                        "operating constraints."
+                        "The current plant settings "
+                        "do not satisfy this checkpoint."
                     )
 
 # ============================================================
-# PAGE 4 - GUIDED TOUR
+# PAGE 4: GUIDED TOUR
 # ============================================================
 
-elif menu == "Guided Tour":
+elif page == "Guided Tour":
 
-    idx = st.session_state.tour
-    name = COMPONENTS[idx]
-
-    title, body, equation, takeaway = LESSONS[name]
+    i = st.session_state.tour
+    part = PARTS[i]
 
     st.caption(
-        "FOLLOW THE WATER · ONE MACHINE AT A TIME"
+        f"GUIDED JOURNEY · STAGE {i+1}/4"
     )
 
-    st.header(
-        f"{idx+1:02d} / 04 · {name}"
-    )
+    st.header(part)
 
     st.progress(
-        (idx+1) / 4
+        (i+1) / 4
     )
 
-    a, b = st.columns([1.15, 1])
+    a, b = st.columns([1.1, 1])
 
     with a:
 
         st.plotly_chart(
-            graph(r, focus=idx),
+            schematic(r, focus=i),
             use_container_width=True,
             config={
                 "displayModeBar": False
@@ -1862,83 +1666,103 @@ elif menu == "Guided Tour":
 
     with b:
 
-        st.markdown(
-            "### " + title
+        title, desc, eq, learning = (
+            LESSONS[part]
         )
 
-        st.write(body)
-        st.latex(equation)
+        st.subheader(title)
+        st.write(desc)
+        st.latex(eq)
 
         st.info(
             "**What you learned:** "
-            + takeaway
+            + learning
         )
 
         if st.button(
-            "Open lesson pop-up"
+            "Open learning pop-up",
+            use_container_width=True,
         ):
+            teaching(part)
 
-            teaching_popup(
-                title,
-                body + "\n\n" + takeaway,
-                equation,
-            )
+    left, right = st.columns(2)
 
-    back, forward = st.columns(2)
-
-    if back.button(
+    if left.button(
         "← Previous",
-        disabled=idx == 0,
+        disabled=i == 0,
         use_container_width=True,
     ):
 
         st.session_state.tour -= 1
         st.rerun()
 
-    if forward.button(
+    if right.button(
         "Next →",
-        disabled=idx == 3,
+        disabled=i == 3,
         use_container_width=True,
     ):
 
         st.session_state.tour += 1
         st.rerun()
 
-    if idx == 3:
+    if i == 3:
 
         st.success(
-            "Tour complete. Net cycle work equals "
-            "heat supplied minus heat rejected."
+            "Tour complete: the four components "
+            "form a closed steady-flow energy "
+            "conversion cycle."
         )
 
 # ============================================================
-# PAGE 5 - COMPARISON STUDIO
+# PAGE 5: COMPARE STRATEGIES
 # ============================================================
 
-elif menu == "Compare":
+elif page == "Compare":
 
     st.header(
-        "Operating strategy studio"
+        "Compare operating strategies"
     )
+
+    aa, bb = st.columns(2)
+
+    if aa.button(
+        "Save current as A",
+        use_container_width=True,
+    ):
+
+        st.session_state.case_a = x
+        st.rerun()
+
+    if bb.button(
+        "Save current as B",
+        use_container_width=True,
+    ):
+
+        st.session_state.case_b = x
+        st.rerun()
 
     presets = {
         "Saved A": st.session_state.case_a,
         "Saved B": st.session_state.case_b,
         "Baseline": Settings(),
-        "Higher inlet temperature": replace(
+
+        "Hotter inlet": replace(
             Settings(),
             inlet_c=550,
         ),
+
         "Lower condenser pressure": replace(
             Settings(),
             condenser_kpa=5,
         ),
-        "Ideal equipment": replace(
+
+        "Ideal components": replace(
             Settings(),
-            turbine_eff=1,
-            pump_eff=1,
+            turbine_eff=1.,
+            pump_eff=1.,
         ),
-        "High-performance scenario": Settings(
+
+        "Mission optimization": Settings(
             12000,
             5,
             600,
@@ -1948,89 +1772,76 @@ elif menu == "Compare":
         ),
     }
 
-    a, b = st.columns(2)
-
-    if a.button(
-        "Save current → Case A"
-    ):
-
-        st.session_state.case_a = x
-        st.rerun()
-
-    if b.button(
-        "Save current → Case B"
-    ):
-
-        st.session_state.case_b = x
-        st.rerun()
-
-    pick_a = a.selectbox(
-        "Scenario A",
+    name_a = aa.selectbox(
+        "Case A",
         list(presets),
         index=0,
     )
 
-    pick_b = b.selectbox(
-        "Scenario B",
+    name_b = bb.selectbox(
+        "Case B",
         list(presets),
         index=1,
     )
 
-    sa = presets[pick_a]
-    sb = presets[pick_b]
+    sa = presets[name_a]
+    sb = presets[name_b]
 
     ra = solve(sa)
     rb = solve(sb)
 
-    fields = [
-        (
-            "Efficiency (%)",
-            100 * ra.efficiency,
-            100 * rb.efficiency,
-        ),
+    data = [
         (
             "Net power (MW)",
             ra.net_power_mw,
             rb.net_power_mw,
         ),
+
+        (
+            "Thermal efficiency (%)",
+            ra.efficiency * 100,
+            rb.efficiency * 100,
+        ),
+
         (
             "Specific net work (kJ/kg)",
             ra.net_work,
             rb.net_work,
         ),
+
         (
             "Heat supplied (MW)",
             ra.heat_in_mw,
             rb.heat_in_mw,
         ),
+
+        (
+            "Back-work ratio (%)",
+            ra.back_work_ratio * 100,
+            rb.back_work_ratio * 100,
+        ),
+
         (
             "Steam flow (kg/s)",
             sa.flow_kg_s,
             sb.flow_kg_s,
         ),
-        (
-            "Back-work ratio (%)",
-            100 * ra.back_work_ratio,
-            100 * rb.back_work_ratio,
-        ),
     ]
 
-    table = pd.DataFrame([
-        {
-            "Metric": label,
-            "A": v1,
-            "B": v2,
-            "Change (%)": (
-                100 * (v2-v1) / v1
-                if v1
-                else None
-            ),
-        }
-        for label, v1, v2 in fields
-    ])
-
     st.dataframe(
-        table.round(3),
+        pd.DataFrame([
+            {
+                "Metric": label,
+                "A": a,
+                "B": b,
+                "Relative change (%)": (
+                    100 * (b-a) / a
+                    if a else None
+                ),
+            }
+            for label, a, b in data
+        ]).round(3),
+
         hide_index=True,
         use_container_width=True,
     )
@@ -2046,23 +1857,24 @@ elif menu == "Compare":
 
     pairs = [
         [
-            100 * ra.efficiency,
-            100 * rb.efficiency,
+            ra.efficiency * 100,
+            rb.efficiency * 100,
         ],
+
         [
             ra.net_power_mw,
             rb.net_power_mw,
         ],
     ]
 
-    for j, pair in enumerate(pairs, 1):
+    for j, vals in enumerate(pairs, 1):
 
         f.add_trace(
             go.Bar(
                 x=["A", "B"],
-                y=pair,
+                y=vals,
                 marker_color=[
-                    CYAN,
+                    BLUE,
                     ORANGE,
                 ],
                 showlegend=False,
@@ -2072,14 +1884,14 @@ elif menu == "Compare":
         )
 
     st.plotly_chart(
-        style(f, 350),
+        style(f, 330),
         use_container_width=True,
     )
 
     st.info(
-        "A higher net power does not necessarily "
-        "mean better efficiency. When mass flow changes, "
-        "compare the specific net work as well as total MW."
+        "Power output depends on both specific "
+        "work and flow. Compare percentages and "
+        "megawatts separately."
     )
 
     st.dataframe(
@@ -2093,58 +1905,63 @@ elif menu == "Compare":
     )
 
 # ============================================================
-# PAGE 6 - INVESTIGATIONS
+# PAGE 6: FIVE INVESTIGATIONS
 # ============================================================
 
-elif menu == "Investigations":
+elif page == "Investigations":
 
     st.header(
-        "Parameter investigation laboratory"
+        "Five engineering investigations"
     )
 
     st.write(
-        "Run one-factor-at-a-time studies. "
-        "Every sweep changes one input and keeps "
-        "the remaining settings fixed."
+        "Each investigation changes one input "
+        "while holding the other inputs constant. "
+        "Export the data and interpret the physics "
+        "in your report."
     )
 
-    ref_choice = st.radio(
+    reference = st.radio(
         "Reference cycle",
         [
-            "Default baseline",
-            "Current operating point",
+            "Baseline",
+            "Current settings",
         ],
         horizontal=True,
     )
 
-    reference = (
+    base = (
         Settings()
-        if ref_choice == "Default baseline"
+        if reference == "Baseline"
         else x
     )
 
     studies = {
-        "Boiler pressure": (
+        "Boiler pressure (kPa)": (
             "boiler_kpa",
             3000,
             15000,
         ),
-        "Condenser pressure": (
+
+        "Condenser pressure (kPa)": (
             "condenser_kpa",
             5,
             50,
         ),
-        "Turbine inlet temperature": (
+
+        "Turbine inlet temperature (°C)": (
             "inlet_c",
             360,
             600,
         ),
-        "Turbine efficiency": (
+
+        "Turbine isentropic efficiency": (
             "turbine_eff",
             .60,
             1.,
         ),
-        "Steam mass flow": (
+
+        "Steam mass flow (kg/s)": (
             "flow_kg_s",
             10,
             100,
@@ -2152,18 +1969,18 @@ elif menu == "Investigations":
     }
 
     label = st.selectbox(
-        "Investigation",
+        "Study",
         list(studies),
     )
 
-    field, low, high = studies[label]
+    key, lo, hi = studies[label]
 
     df = pd.DataFrame(
         sweep(
-            reference,
-            field,
-            low,
-            high,
+            base,
+            key,
+            lo,
+            hi,
             25,
         )
     )
@@ -2172,77 +1989,56 @@ elif menu == "Investigations":
         rows=1,
         cols=3,
         subplot_titles=[
-            "Thermal efficiency (%)",
+            "Efficiency (%)",
             "Net power (MW)",
             "Turbine exit quality",
         ],
     )
 
-    chart_variables = [
-        (
-            "efficiency_pct",
-            CYAN,
-        ),
-        (
-            "net_power_mw",
-            ORANGE,
-        ),
-        (
-            "exit_quality",
-            GREEN,
-        ),
+    chart_vars = [
+        ("efficiency_pct", CYAN),
+        ("net_power_mw", ORANGE),
+        ("exit_quality", GREEN),
     ]
 
-    for j, (key, color) in enumerate(
-        chart_variables,
+    for i, (col, color) in enumerate(
+        chart_vars,
         1,
     ):
 
         fig.add_trace(
             go.Scatter(
-                x=df["input"],
-                y=df[key],
+                x=df.input,
+                y=df[col],
                 mode="lines+markers",
                 line=dict(
                     color=color,
                     width=3,
                 ),
-                marker=dict(
-                    size=5
-                ),
+                marker=dict(size=5),
                 showlegend=False,
             ),
             row=1,
-            col=j,
+            col=i,
         )
 
         fig.update_xaxes(
             title_text=label,
             row=1,
-            col=j,
+            col=i,
         )
 
     fig.add_hline(
         y=.85,
         line_dash="dash",
-        line_color=PINK,
+        line_color="#ff7791",
         row=1,
         col=3,
     )
 
     st.plotly_chart(
-        style(fig, 400),
+        style(fig, 390),
         use_container_width=True,
-    )
-
-    valid_count = (
-        df["status"] == "OK"
-    ).sum()
-
-    st.caption(
-        f"{valid_count}/25 operating points solved. "
-        "Undefined quality means single-phase or "
-        "solver-invalid; see the status column."
     )
 
     st.dataframe(
@@ -2251,99 +2047,94 @@ elif menu == "Investigations":
         use_container_width=True,
     )
 
+    st.caption(
+        f"Valid solutions: "
+        f"{(df.status == 'OK').sum()}/25. "
+        "Missing quality indicates single-phase "
+        "steam or invalid settings; inspect Status."
+    )
+
     st.download_button(
-        "Download this experiment CSV",
+        "Download this study",
         df.to_csv(index=False),
-        file_name=f"rankine_{field}.csv",
-        mime="text/csv",
+        f"{key}.csv",
+        "text/csv",
     )
 
     with st.expander(
-        "Interpret these trends"
+        "Engineering interpretation"
     ):
 
-        interpretations = {
-            "Boiler pressure": (
-                "Raising boiler pressure often increases "
-                "efficiency, but it can reduce turbine "
-                "exit quality. Look for the efficiency-"
-                "moisture tradeoff."
+        notes = {
+            "boiler_kpa": (
+                "Boiler pressure can raise efficiency "
+                "while changing turbine exhaust quality."
             ),
-            "Condenser pressure": (
-                "Higher condenser pressure reduces "
-                "turbine expansion and usually decreases "
-                "power and efficiency, while potentially "
-                "increasing exhaust dryness."
+
+            "condenser_kpa": (
+                "Increasing back pressure usually "
+                "reduces turbine expansion work."
             ),
-            "Turbine inlet temperature": (
-                "More inlet superheat generally raises "
-                "turbine work and may improve exhaust "
-                "dryness, but material temperature limits "
-                "matter."
+
+            "inlet_c": (
+                "Inlet superheat changes heat input, "
+                "turbine work and exit moisture."
             ),
-            "Turbine efficiency": (
-                "Lower turbine isentropic efficiency yields "
-                "less specific turbine work, reducing "
-                "cycle performance."
+
+            "turbine_eff": (
+                "Lower turbine efficiency reduces "
+                "work recovered from a given pressure drop."
             ),
-            "Steam mass flow": (
-                "For fixed thermodynamic states, specific "
-                "cycle efficiency is unchanged while total "
-                "power scales linearly with mass flow."
+
+            "flow_kg_s": (
+                "At fixed state conditions, changing "
+                "mass flow scales total power but not "
+                "thermal efficiency."
             ),
         }
 
         st.write(
-            interpretations[label]
+            notes[key]
         )
 
-    # Download all five investigation datasets
-    all_zip = io.BytesIO()
+    payload = io.BytesIO()
 
     with ZipFile(
-        all_zip,
+        payload,
         "w",
         ZIP_DEFLATED,
-    ) as archive:
+    ) as z:
 
-        for study, (
-            variable,
-            lo,
-            hi,
-        ) in studies.items():
+        for field, aa, bb in studies.values():
 
-            data = pd.DataFrame(
-                sweep(
-                    reference,
-                    variable,
-                    lo,
-                    hi,
-                    25,
-                )
-            )
-
-            archive.writestr(
-                variable + ".csv",
-                data.to_csv(
-                    index=False
-                ),
+            z.writestr(
+                field + ".csv",
+                pd.DataFrame(
+                    sweep(
+                        base,
+                        field,
+                        aa,
+                        bb,
+                        25,
+                    )
+                ).to_csv(index=False),
             )
 
     st.download_button(
-        "Download all five investigations",
-        all_zip.getvalue(),
-        file_name="rankinelab_five_investigations.zip",
-        mime="application/zip",
+        "Download all five CSVs",
+        payload.getvalue(),
+        "rankinelab_five_studies.zip",
+        "application/zip",
     )
 
 # ============================================================
-# PAGE 7 - VALIDATION
+# PAGE 7: VALIDATION
 # ============================================================
 
 else:
 
     st.header(
-        "Engineering validation and assumptions"
+        "Physical and numerical validation"
     )
 
     ideal = solve(
@@ -2354,121 +2145,98 @@ else:
         )
     )
 
-    eff_t = (
-        (
-            r.states[2].enthalpy_kj_kg
-            - r.states[3].enthalpy_kj_kg
-        )
+    h = [
+        s.enthalpy_kj_kg
+        for s in r.states
+    ]
+
+    recovered_t = (
+        (h[2] - h[3])
         /
-        (
-            r.states[2].enthalpy_kj_kg
-            - r.turbine_isentropic_h
-        )
+        (h[2] - r.turbine_isentropic_h)
     )
 
-    eff_p = (
-        (
-            r.pump_isentropic_h
-            - r.states[0].enthalpy_kj_kg
-        )
+    recovered_p = (
+        (r.pump_isentropic_h - h[0])
         /
-        (
-            r.states[1].enthalpy_kj_kg
-            - r.states[0].enthalpy_kj_kg
-        )
+        (h[1] - h[0])
     )
 
     checks = [
         (
-            "First-law energy closure",
+            "First-law closure",
             abs(r.energy_residual) < 1e-7,
             r.energy_residual,
             "kJ/kg",
         ),
+
         (
             "Turbine isentropic efficiency",
-            abs(eff_t - x.turbine_eff) < 1e-7,
-            eff_t * 100,
+            abs(recovered_t - x.turbine_eff) < 1e-7,
+            recovered_t * 100,
             "%",
         ),
+
         (
             "Pump isentropic efficiency",
-            abs(eff_p - x.pump_eff) < 1e-7,
-            eff_p * 100,
+            abs(recovered_p - x.pump_eff) < 1e-7,
+            recovered_p * 100,
             "%",
         ),
+
         (
-            "Actual efficiency below loose Carnot bound",
+            "Efficiency below a loose Carnot bound",
             r.efficiency < r.carnot_limit,
             r.carnot_limit * 100,
             "% bound",
         ),
+
         (
-            "Ideal-component efficiency ≥ actual",
+            "Ideal component efficiency >= actual",
             ideal.efficiency + 1e-8 >= r.efficiency,
             ideal.efficiency * 100,
             "% ideal",
         ),
     ]
 
-    check_table = pd.DataFrame([
-        {
-            "Check": name,
-            "Status": (
-                "PASS"
-                if ok
-                else "REVIEW"
-            ),
-            "Value": value,
-            "Units": units,
-        }
-        for name, ok, value, units in checks
-    ])
-
     st.dataframe(
-        check_table.round(8),
+        pd.DataFrame([
+            {
+                "Check": name,
+                "Result": (
+                    "PASS" if ok else "REVIEW"
+                ),
+                "Value": value,
+                "Unit": unit,
+            }
+            for name, ok, value, unit in checks
+        ]).round(7),
+
         hide_index=True,
         use_container_width=True,
     )
 
-    c1, c2, c3 = st.columns(3)
-
-    c1.metric(
-        "Actual efficiency",
-        f"{r.efficiency*100:.3f}%",
-    )
-
-    c2.metric(
-        "Ideal-component efficiency",
-        f"{ideal.efficiency*100:.3f}%",
-    )
-
-    c3.metric(
-        "Energy residual",
-        f"{r.energy_residual:.2e} kJ/kg",
-    )
-
     if all(
-        ok
-        for _, ok, _, _ in checks
+        c[1] for c in checks
     ):
 
         st.success(
-            "All internal consistency checks pass "
-            "for this operating point."
+            "Internal thermodynamic consistency "
+            "checks passed for this operating point."
         )
 
     else:
 
         st.error(
-            "One or more checks need attention."
+            "At least one internal consistency "
+            "check requires investigation."
         )
 
     st.warning(
-        "Internal checks are NOT independent validation. "
-        "Two independently sourced textbook worked examples "
-        "and steam-table comparisons must still be recorded "
-        "in the final report. Do not invent reference values."
+        "Internal checks do not replace independent "
+        "steam-table comparisons or two textbook "
+        "Rankine worked examples. Those validation "
+        "results must be reported separately."
     )
 
     st.latex(
@@ -2478,41 +2246,28 @@ else:
 
     st.latex(
         r"\dot W_{net}="
-        r"\dot m\left[(h_3-h_4)-(h_2-h_1)\right]"
+        r"\dot m[(h_3-h_4)-(h_2-h_1)]"
     )
 
-    st.markdown(
-        "#### Model assumptions"
-    )
+    with st.expander(
+        "Model assumptions and limits",
+        expanded=True,
+    ):
 
-    st.write(
-        "Steady-state and steady-flow; pure water; "
-        "saturated liquid exiting condenser; "
-        "superheated turbine inlet; no boiler or "
-        "condenser pressure drop; adiabatic pump/turbine; "
-        "negligible kinetic and potential energy changes; "
-        "specified isentropic equipment efficiencies. "
-        "Heat-transfer paths are constant-pressure. "
-        "The cycle is not a transient start-up model."
-    )
-
-    st.markdown(
-        "#### Engineering limits"
-    )
-
-    st.write(
-        "The input ranges and mission thresholds are "
-        "illustrative choices for this educational "
-        "application, not manufacturer design limits. "
-        "Warning thresholds: x < 0.85 (wet exhaust), "
-        "turbine inlet > 540°C (materials caution), "
-        "condenser < 10 kPa (cooling feasibility caution). "
-        "The actual feasible limits depend on turbine "
-        "materials, moisture tolerance, ambient/cooling-"
-        "water temperature and site design. An operating "
-        "point outside these limits should be reviewed, "
-        "not assumed safe."
-    )
+        st.write(
+            "Steady-flow pure-water cycle; saturated "
+            "liquid condenser exit; superheated turbine "
+            "inlet; negligible kinetic/potential energy; "
+            "adiabatic turbine and pump; no boiler or "
+            "condenser pressure drop; specified component "
+            "isentropic efficiencies. Temperature and "
+            "pressure exploration ranges are educational. "
+            "Quality below 0.85, turbine inlet above 540°C, "
+            "and condenser pressure below 10 kPa trigger "
+            "illustrative warnings, not certified equipment "
+            "limits. Cooling-water feasibility and materials "
+            "must be evaluated separately."
+        )
 
 # ============================================================
 # FOOTER
@@ -2521,7 +2276,7 @@ else:
 st.divider()
 
 st.caption(
-    "RANKINELAB · AME 310 · Pure-water steam-cycle "
-    "laboratory · IF97 · Educational limits are not "
-    "equipment ratings"
+    "RankineLab · USC AME 310 · Steam properties "
+    "from CoolProp IAPWS-IF97. Teaching limits "
+    "are illustrative, not plant design specifications."
 )
