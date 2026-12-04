@@ -1,2166 +1,2474 @@
+"""RankineLab: interactive Steam Power Plant Academy.
+Run: streamlit run app.py
+"""
 
-import math
+from dataclasses import replace, asdict
+from zipfile import ZipFile, ZIP_DEFLATED
 import io
 import random
-from zipfile import ZipFile, ZIP_DEFLATED
 
-import numpy as np
 import pandas as pd
 import plotly.graph_objects as go
 from plotly.subplots import make_subplots
 import streamlit as st
+from streamlit_sortables import sort_items
 
-from CoolProp.CoolProp import PropsSI
-
-try:
-    from streamlit_sortables import sort_items
-    HAS_DRAG = True
-except ImportError:
-    HAS_DRAG = False
-
-
-# ============================================================
-# RANKINELAB V5
-# AME 310 - INTERACTIVE RANKINE CYCLE LABORATORY
-#
-# Python + Streamlit + CoolProp + Plotly
-#
-# Main features:
-#   Power plant simulator
-#   Six interactive engineering missions
-#   Drag-and-drop cycle building
-#   Guided component tour
-#   Operating strategy comparison
-#   Five thermodynamic investigations
-#   First-law validation
-#
-# Units:
-# Pressure: kPa
-# Temperature: degrees Celsius
-# Mass flow: kg/s
-# Specific energy: kJ/kg
-# Power: MW
-#
-# Model:
-# Simple four-state Rankine cycle
-# Steady-state, steady-flow
-# Pure water
-# Negligible KE and PE changes
-# No boiler/condenser pressure losses
-# Saturated liquid at condenser outlet
-# Specified pump and turbine efficiencies
-#
-# ============================================================
-
+from rankine_model import (
+    Settings,
+    solve,
+    required_flow,
+    state_rows,
+    sweep,
+    saturation_dome,
+    cycle_paths,
+)
 
 # ============================================================
-# 1. PAGE SETTINGS AND DARK THEME
+# RANKINELAB V8
+# AME 310 - ENGINEERING THERMODYNAMICS
+# STREAMLIT STEAM POWER PLANT ACADEMY
 # ============================================================
 
 st.set_page_config(
-    page_title="RankineLab | Power Plant Academy",
+    page_title="RankineLab | Steam Power Academy",
     page_icon="⚡",
     layout="wide",
-    initial_sidebar_state="expanded"
+    initial_sidebar_state="expanded",
 )
 
-BG = "#090f1b"
-PANEL = "#151f30"
-CYAN = "#36c9ec"
-ORANGE = "#ff9552"
-GREEN = "#48d6a0"
-RED = "#fa647b"
-TEXT = "#ecf4ff"
+NAVY = "#090F1B"
+PANEL = "#142238"
+INK = "#EFF6FF"
+SOFT = "#9AB0CB"
+CYAN = "#47D4F0"
+BLUE = "#6196FF"
+ORANGE = "#FFA461"
+GREEN = "#49DCAA"
+PINK = "#FF6E89"
+GRID = "#283A51"
+
+COMPONENTS = [
+    "Pump",
+    "Boiler",
+    "Turbine",
+    "Condenser",
+]
+
+PALETTE = {
+    "Pump": BLUE,
+    "Boiler": ORANGE,
+    "Turbine": GREEN,
+    "Condenser": CYAN,
+}
+
+INPUTS = {
+    "boiler_kpa": (
+        "Boiler pressure · kPa",
+        3000., 15000., 100.
+    ),
+    "condenser_kpa": (
+        "Condenser pressure · kPa",
+        5., 50., 0.5
+    ),
+    "inlet_c": (
+        "Turbine inlet · °C",
+        360., 600., 5.
+    ),
+    "flow_kg_s": (
+        "Steam flow · kg/s",
+        1., 200., 1.
+    ),
+    "turbine_eff": (
+        "Turbine isentropic efficiency",
+        .60, 1., .01
+    ),
+    "pump_eff": (
+        "Pump isentropic efficiency",
+        .60, 1., .01
+    ),
+}
+
+LESSONS = {
+    "Pump": (
+        "Raise the liquid pressure",
+        "The pump raises saturated-liquid water from "
+        "condenser pressure to boiler pressure. It consumes "
+        "a relatively small amount of work.",
+        r"w_p=h_2-h_1",
+        "Increasing pump efficiency reduces the pump work "
+        "required for the same pressure rise.",
+    ),
+    "Boiler": (
+        "Add heat at high pressure",
+        "The boiler adds heat at nearly constant pressure "
+        "until the working fluid is superheated steam.",
+        r"q_{in}=h_3-h_2",
+        "Superheating generally increases turbine work "
+        "and can improve exhaust dryness.",
+    ),
+    "Turbine": (
+        "Convert steam energy to shaft work",
+        "The turbine expands high-pressure steam, turning "
+        "its enthalpy drop into shaft work.",
+        r"w_t=h_3-h_4",
+        "Turbine irreversibility reduces available work; "
+        "a wet exit can create erosion concerns.",
+    ),
+    "Condenser": (
+        "Reject heat and close the loop",
+        "The condenser removes exhaust-steam energy at "
+        "low pressure until liquid exits and returns "
+        "to the pump.",
+        r"q_{out}=h_4-h_1",
+        "Lower condenser pressure can increase efficiency, "
+        "but cooling-water feasibility must be checked.",
+    ),
+}
+
+# ============================================================
+# DESIGN SYSTEM
+# ============================================================
 
 st.markdown(
     """
     <style>
     .stApp {
-        background: #090f1b;
-        color: #ecf4ff;
+        background: radial-gradient(
+            ellipse at top right,
+            #152e45 0%,
+            #090f1b 55%
+        );
+        color: #eff6ff;
     }
 
     [data-testid="stSidebar"] {
-        background: #111a29;
+        background: #101b2c;
+        border-right: 1px solid #2b4058;
     }
 
     .block-container {
-        padding-top: 1.1rem;
+        max-width: 1560px;
+        padding-top: 1.2rem;
         padding-bottom: 3rem;
-        max-width: 1600px;
     }
 
     h1, h2, h3 {
-        color: #ecf4ff !important;
+        letter-spacing: -.03em;
     }
 
-    [data-testid="stMetric"] {
-        background: #152136;
-        border: 1px solid #283b53;
+    div[data-testid="stMetric"] {
+        background: linear-gradient(
+            130deg, #1b3047, #121e31
+        );
+        padding: 16px;
+        border: 1px solid #35506c;
+        border-radius: 15px;
+    }
+
+    div[data-testid="stMetricValue"] {
+        color: #60d9eb;
+        font-weight: 800;
+    }
+
+    .stButton button {
+        border-radius: 10px;
+        font-weight: 700;
+        min-height: 2.5rem;
+    }
+
+    .stButton button[kind="primary"] {
+        background: linear-gradient(
+            90deg, #3477df, #1c9eb0
+        );
+        border: 0;
+    }
+
+    .hero {
+        background: linear-gradient(
+            110deg, #1a3b5b, #15243a 75%
+        );
+        border: 1px solid #355671;
+        border-radius: 19px;
+        padding: 25px 30px;
+        margin-bottom: 18px;
+    }
+
+    .hero h1 {
+        font-size: clamp(27px, 4vw, 46px);
+        color: #f1f8ff;
+        margin: 7px 0;
+    }
+
+    .hero p {
+        color: #b6cde1;
+        margin: 0;
+    }
+
+    .kicker {
+        font-size: 11px;
+        letter-spacing: .14em;
+        color: #65ddeb;
+        font-weight: 800;
+    }
+
+    .panel {
+        background: #142238;
+        padding: 17px;
+        border: 1px solid #334b65;
+        border-radius: 13px;
+        margin-bottom: 12px;
+    }
+
+    .panel small {
+        color: #9ab0cb;
+    }
+
+    .pill {
+        border: 1px solid #468c91;
+        border-radius: 20px;
+        color: #78e1e0;
+        padding: 5px 11px;
+        display: inline-block;
+        font-size: 11px;
+        font-weight: 700;
+        margin-top: 12px;
+    }
+
+    [data-testid="stDataFrame"] {
         border-radius: 12px;
-        padding: 13px;
-    }
-
-    [data-testid="stMetricLabel"] {
-        color: #a1b2cc;
-    }
-
-    [data-testid="stMetricValue"] {
-        color: #36c9ec;
-    }
-
-    div.stButton > button {
-        border-radius: 9px;
-        font-weight: 650;
-    }
-
-    .intro {
-        background: #131e2f;
-        border: 1px solid #2a3d56;
-        padding: 16px 20px;
-        border-radius: 12px;
-        margin-bottom: 10px;
+        overflow: hidden;
     }
     </style>
     """,
-    unsafe_allow_html=True
+    unsafe_allow_html=True,
 )
 
-
 # ============================================================
-# 2. REFERENCE OPERATING CONDITIONS
-# ============================================================
-
-BASE = {
-    "boiler_kpa": 8000.0,
-    "condenser_kpa": 10.0,
-    "inlet_c": 480.0,
-    "flow": 35.0,
-    "eta_t": 85.0,
-    "eta_p": 85.0
-}
-
-LIMITS = {
-    "boiler_kpa": (3000.0, 15000.0),
-    "condenser_kpa": (5.0, 50.0),
-    "inlet_c": (360.0, 600.0),
-    "flow": (10.0, 100.0),
-    "eta_t": (60.0, 100.0),
-    "eta_p": (60.0, 100.0)
-}
-
-LABELS = {
-    "boiler_kpa": "Boiler pressure (kPa)",
-    "condenser_kpa": "Condenser pressure (kPa)",
-    "inlet_c": "Turbine inlet (°C)",
-    "flow": "Steam flow (kg/s)",
-    "eta_t": "Turbine efficiency (%)",
-    "eta_p": "Pump efficiency (%)"
-}
-
-
-# ============================================================
-# 3. SESSION STATE
+# SESSION STATE
 # ============================================================
 
 if "settings" not in st.session_state:
-    st.session_state.settings = BASE.copy()
+    st.session_state.settings = Settings()
 
-if "case_a" not in st.session_state:
-    st.session_state.case_a = BASE.copy()
+defaults = {
+    "case_a": Settings(),
+    "case_b": replace(Settings(), inlet_c=550),
+    "completed": set(),
+    "tour": 0,
+    "shift": 0,
+    "fault": 0,
+    "build_rev": 0,
+    "build_completed": False,
+    "build_board": None,
+    "run": True,
+}
 
-if "case_b" not in st.session_state:
-    st.session_state.case_b = {
-        **BASE,
-        "inlet_c": 550.0
-    }
-
-if "tour_step" not in st.session_state:
-    st.session_state.tour_step = 0
-
-if "build_done" not in st.session_state:
-    st.session_state.build_done = False
-
-if "operator_stage" not in st.session_state:
-    st.session_state.operator_stage = 0
-
-if "mission_completed" not in st.session_state:
-    st.session_state.mission_completed = set()
-
+for key, value in defaults.items():
+    if key not in st.session_state:
+        st.session_state[key] = value
 
 # ============================================================
-# 4. COOLPROP PROPERTY FUNCTION
+# LEARNING POPUPS
 # ============================================================
 
-def cp(output, key1, value1, key2, value2):
+@st.dialog("What you learned", width="large")
+def teaching_popup(title, body, equation=None):
 
-    result = float(
-        PropsSI(
-            output,
-            key1,
-            float(value1),
-            key2,
-            float(value2),
-            "Water"
-        )
-    )
+    st.markdown("### " + title)
+    st.write(body)
 
-    if not math.isfinite(result):
-        raise ValueError(
-            "CoolProp returned a nonfinite property."
-        )
+    if equation:
+        st.latex(equation)
 
-    return result
-
-
-# ============================================================
-# 5. RANKINE CYCLE THERMODYNAMIC MODEL
-# ============================================================
-
-@st.cache_data(show_spinner=False)
-def cycle_from_values(
-    pb_kpa,
-    pc_kpa,
-    t3_c,
-    flow,
-    eta_t,
-    eta_p
-):
-
-    pb = pb_kpa * 1000.0
-    pc = pc_kpa * 1000.0
-
-    if pb <= pc:
-        raise ValueError(
-            "Boiler pressure must exceed condenser pressure."
-        )
-
-    tsat = cp("T", "P", pb, "Q", 1)
-
-    if t3_c + 273.15 <= tsat + 1:
-        raise ValueError(
-            "Turbine inlet must be superheated."
-        )
-
-    if not (
-        0 < eta_t <= 100
-        and 0 < eta_p <= 100
+    if st.button(
+        "Continue",
+        type="primary",
+        use_container_width=True,
     ):
-        raise ValueError("Invalid component efficiency.")
+        st.rerun()
 
-    # --------------------------------------------------------
-    # State 1: saturated liquid leaving condenser
-    # --------------------------------------------------------
 
-    h1 = cp("H", "P", pc, "Q", 0)
-    s1 = cp("S", "P", pc, "Q", 0)
+@st.dialog("Mission accomplished", width="large")
+def celebration(title, body):
 
-    # --------------------------------------------------------
-    # State 2: actual pump outlet
-    # --------------------------------------------------------
+    st.success(title)
+    st.markdown("### Engineering takeaway")
+    st.write(body)
 
-    h2s = cp("H", "P", pb, "S", s1)
-
-    h2 = h1 + (h2s - h1) / (eta_p / 100)
-
-    # --------------------------------------------------------
-    # State 3: superheated turbine inlet
-    # --------------------------------------------------------
-
-    h3 = cp(
-        "H",
-        "P",
-        pb,
-        "T",
-        t3_c + 273.15
-    )
-
-    s3 = cp(
-        "S",
-        "P",
-        pb,
-        "T",
-        t3_c + 273.15
-    )
-
-    # --------------------------------------------------------
-    # State 4: actual turbine outlet
-    # --------------------------------------------------------
-
-    h4s = cp("H", "P", pc, "S", s3)
-
-    h4 = h3 - (eta_t / 100) * (h3 - h4s)
-
-    H = [h1, h2, h3, h4]
-    P = [pc, pb, pb, pc]
-
-    T = []
-    S = []
-    Q = []
-
-    for i, (p, h) in enumerate(zip(P, H)):
-
-        if i == 0:
-
-            T.append(
-                cp("T", "P", pc, "Q", 0) - 273.15
-            )
-
-            S.append(s1 / 1000)
-            Q.append(0.0)
-
-        elif i == 2:
-
-            T.append(t3_c)
-            S.append(s3 / 1000)
-            Q.append(None)
-
-        else:
-
-            T.append(
-                cp("T", "P", p, "H", h) - 273.15
-            )
-
-            S.append(
-                cp("S", "P", p, "H", h) / 1000
-            )
-
-            q = cp("Q", "P", p, "H", h)
-
-            if 0 <= q <= 1:
-                Q.append(q)
-            else:
-                Q.append(None)
-
-    # Specific energy balances
-
-    wt = (h3 - h4) / 1000
-    wp = (h2 - h1) / 1000
-
-    qin = (h3 - h2) / 1000
-    qout = (h4 - h1) / 1000
-
-    wnet = wt - wp
-
-    if (
-        min(wnet, qin, qout) <= 0
-        or wnet >= qin
+    if st.button(
+        "Back to the laboratory",
+        type="primary",
+        use_container_width=True,
     ):
-        raise ValueError(
-            "Nonphysical Rankine operating point."
-        )
-
-    efficiency = 100 * wnet / qin
-
-    return {
-        "P": [p / 1000 for p in P],
-        "T": T,
-        "h": [h / 1000 for h in H],
-        "s": S,
-        "q": Q,
-
-        "H": H,
-        "S": [s * 1000 for s in S],
-        "h2s": h2s,
-        "h4s": h4s,
-
-        "wt": wt,
-        "wp": wp,
-        "qin": qin,
-        "qout": qout,
-        "wn": wnet,
-
-        "eta": efficiency,
-
-        "net_mw": wnet * flow / 1000,
-        "turbine_mw": wt * flow / 1000,
-        "pump_mw": wp * flow / 1000,
-        "heat_mw": qin * flow / 1000,
-        "reject_mw": qout * flow / 1000,
-
-        "flow": flow,
-
-        "input": {
-            "boiler_kpa": pb_kpa,
-            "condenser_kpa": pc_kpa,
-            "inlet_c": t3_c,
-            "flow": flow,
-            "eta_t": eta_t,
-            "eta_p": eta_p
-        }
-    }
+        st.rerun()
 
 
-def solve(settings):
+def completed(n, title, lesson):
 
-    values = [
-        float(settings[k])
-        for k in BASE
-    ]
-
-    return cycle_from_values(*values)
-
+    st.session_state.completed.add(n)
+    celebration(title, lesson)
 
 # ============================================================
-# 6. SATURATION DOME
+# CHART STYLING
 # ============================================================
 
-@st.cache_data(show_spinner=False)
-def saturation_dome():
-
-    temperatures = np.linspace(5, 370, 90)
-
-    liquid = []
-    vapor = []
-
-    for tc in temperatures:
-
-        try:
-
-            liquid.append(
-                cp(
-                    "S", "T",
-                    tc + 273.15,
-                    "Q", 0
-                ) / 1000
-            )
-
-            vapor.append(
-                cp(
-                    "S", "T",
-                    tc + 273.15,
-                    "Q", 1
-                ) / 1000
-            )
-
-        except Exception:
-
-            liquid.append(np.nan)
-            vapor.append(np.nan)
-
-    return temperatures, liquid, vapor
-
-
-# ============================================================
-# 7. CALCULATED T-S PROCESS PATHS
-# ============================================================
-
-@st.cache_data(show_spinner=False)
-def process_paths(
-    pb_kpa,
-    pc_kpa,
-    t3_c,
-    flow,
-    eta_t,
-    eta_p
-):
-
-    r = cycle_from_values(
-        pb_kpa,
-        pc_kpa,
-        t3_c,
-        flow,
-        eta_t,
-        eta_p
-    )
-
-    pb = pb_kpa * 1000
-    pc = pc_kpa * 1000
-
-    H = r["H"]
-    S = r["S"]
-
-    n = 22
-    paths = {}
-
-    # Pump path: intermediate pressure states
-    # with an assumed constant isentropic efficiency.
-
-    pressures = np.linspace(pc, pb, n)
-
-    hp = [
-        H[0] +
-        (
-            cp("H", "P", p, "S", S[0]) - H[0]
-        ) / (eta_p / 100)
-        for p in pressures
-    ]
-
-    paths["Pump"] = (
-        [
-            cp("S", "P", p, "H", h) / 1000
-            for p, h in zip(pressures, hp)
-        ],
-        [
-            cp("T", "P", p, "H", h) - 273.15
-            for p, h in zip(pressures, hp)
-        ]
-    )
-
-    # Boiler: constant pressure heating.
-
-    hs = np.linspace(H[1], H[2], n)
-
-    paths["Boiler"] = (
-        [
-            cp("S", "P", pb, "H", h) / 1000
-            for h in hs
-        ],
-        [
-            cp("T", "P", pb, "H", h) - 273.15
-            for h in hs
-        ]
-    )
-
-    # Turbine: cumulative efficiency approximation
-    # at intermediate pressures.
-
-    pressures = np.geomspace(pb, pc, n)
-
-    ht = [
-        H[2] -
-        (eta_t / 100) *
-        (
-            H[2] -
-            cp("H", "P", p, "S", S[2])
-        )
-        for p in pressures
-    ]
-
-    paths["Turbine"] = (
-        [
-            cp("S", "P", p, "H", h) / 1000
-            for p, h in zip(pressures, ht)
-        ],
-        [
-            cp("T", "P", p, "H", h) - 273.15
-            for p, h in zip(pressures, ht)
-        ]
-    )
-
-    # Condenser: constant pressure heat rejection.
-
-    hs = np.linspace(H[3], H[0], n)
-
-    paths["Condenser"] = (
-        [
-            cp("S", "P", pc, "H", h) / 1000
-            for h in hs
-        ],
-        [
-            cp("T", "P", pc, "H", h) - 273.15
-            for h in hs
-        ]
-    )
-
-    return paths
-
-
-# ============================================================
-# 8. PLOT STYLING
-# ============================================================
-
-def chart_layout(
-    fig,
-    height=370,
-    x_title=None,
-    y_title=None
-):
+def style(fig, height=390):
 
     fig.update_layout(
         height=height,
         paper_bgcolor=PANEL,
         plot_bgcolor=PANEL,
-        font=dict(color=TEXT),
-        margin=dict(l=30, r=20, t=42, b=35),
+        font=dict(color=INK, size=12),
+        margin=dict(
+            l=35,
+            r=22,
+            t=45,
+            b=42
+        ),
         legend=dict(
             orientation="h",
             y=-0.18
         ),
         xaxis=dict(
-            gridcolor="#28374b",
-            title=x_title,
+            gridcolor=GRID,
             zeroline=False
         ),
         yaxis=dict(
-            gridcolor="#28374b",
-            title=y_title,
+            gridcolor=GRID,
             zeroline=False
-        )
+        ),
     )
 
     return fig
 
-
 # ============================================================
-# 9. INTERACTIVE POWER PLANT DIAGRAM
+# POWER PLANT DIAGRAM
 # ============================================================
 
-def plant_figure(r, focus=None):
+def graph(r=None, slots=None, focus=None):
 
-    fig = go.Figure()
+    if slots is None:
+        slots = COMPONENTS
 
-    xy = {
-        "Pump": (1, 1),
-        "Boiler": (1, 4),
-        "Turbine": (8, 4),
-        "Condenser": (8, 1)
-    }
-
-    edges = [
-        ("Pump", "Boiler"),
-        ("Boiler", "Turbine"),
-        ("Turbine", "Condenser"),
-        ("Condenser", "Pump")
+    xy = [
+        (1, 1),
+        (1, 5),
+        (9, 5),
+        (9, 1),
     ]
 
-    # Connecting pipes and direction arrows.
+    f = go.Figure()
 
-    for a, b in edges:
+    # Connecting steam pipes
+    for i, (a, b) in enumerate(
+        zip(xy, xy[1:] + xy[:1])
+    ):
 
-        x0, y0 = xy[a]
-        x1, y1 = xy[b]
-
-        fig.add_trace(
+        f.add_trace(
             go.Scatter(
-                x=[x0, x1],
-                y=[y0, y1],
+                x=[a[0], b[0]],
+                y=[a[1], b[1]],
                 mode="lines",
                 line=dict(
-                    color=CYAN,
-                    width=9
+                    color="#2586a5",
+                    width=12,
                 ),
+                hoverinfo="skip",
                 showlegend=False,
-                hoverinfo="skip"
             )
         )
 
-        fig.add_annotation(
-            x=x0 + 0.58 * (x1-x0),
-            y=y0 + 0.58 * (y1-y0),
-            ax=x0 + 0.42 * (x1-x0),
-            ay=y0 + 0.42 * (y1-y0),
-            xref="x",
-            yref="y",
-            axref="x",
-            ayref="y",
-            showarrow=True,
-            arrowhead=3,
-            arrowsize=1.5,
-            arrowwidth=2,
-            arrowcolor="#ffffff"
-        )
+        mx = (a[0] + b[0]) / 2
+        my = (a[1] + b[1]) / 2
 
-    # Component blocks.
-
-    for name, (xc, yc) in xy.items():
-
-        color = (
-            ORANGE if name == "Boiler"
-            else "#2c6fb7"
-        )
-
-        if focus == name:
-            color = GREEN
-
-        elif focus and focus != name:
-            color = "#253248"
-
-        fig.add_shape(
-            type="rect",
-            x0=xc-1,
-            x1=xc+1,
-            y0=yc-0.40,
-            y1=yc+0.40,
-            fillcolor=color,
-            line=dict(
-                color="#c8e9ff",
-                width=1.7
-            )
-        )
-
-        fig.add_annotation(
-            x=xc,
-            y=yc,
-            text=f"<b>{name.upper()}</b>",
+        f.add_annotation(
+            x=mx,
+            y=my,
+            text=["▲", "▶", "▼", "◀"][i],
             showarrow=False,
             font=dict(
-                color="#ffffff",
-                size=14
+                color="#b8f1ff",
+                size=23,
+            ),
+        )
+
+    # Four power plant components
+    for i, (x, y) in enumerate(xy):
+
+        name = slots[i]
+        color = PALETTE.get(name, "#17283d")
+
+        if focus is not None and i != focus:
+            color = "#213248"
+
+        f.add_shape(
+            type="rect",
+            x0=x - 1.26,
+            y0=y - .64,
+            x1=x + 1.26,
+            y1=y + .64,
+            fillcolor=color,
+            line=dict(
+                color=(
+                    "#c4e5ef"
+                    if name
+                    else "#78a5bc"
+                ),
+                width=2,
+                dash=(
+                    "solid"
+                    if name
+                    else "dash"
+                ),
+            ),
+        )
+
+        label = (
+            "<b>" + name.upper() + "</b>"
+            if name
+            else f"<b>EMPTY {i+1}</b>"
+        )
+
+        text_color = (
+            "#0b2136"
+            if name and focus is None
+            and name != "Pump"
+            else "#f3faff"
+        )
+
+        f.add_annotation(
+            x=x,
+            y=y + .12,
+            text=label,
+            showarrow=False,
+            font=dict(
+                color=text_color,
+                size=15,
+            ),
+        )
+
+        f.add_annotation(
+            x=x,
+            y=y - .3,
+            text=[
+                "1 → 2",
+                "2 → 3",
+                "3 → 4",
+                "4 → 1",
+            ][i],
+            showarrow=False,
+            font=dict(
+                color=(
+                    "#111a29"
+                    if name and focus is None
+                    and name != "Pump"
+                    else "#b4cfe4"
+                ),
+                size=11,
+            ),
+        )
+
+    f.add_annotation(
+        x=5,
+        y=3.5,
+        text="<b>STEAM POWER PLANT</b>",
+        showarrow=False,
+        font=dict(
+            color=INK,
+            size=22,
+        ),
+    )
+
+    center_text = (
+        f"{r.net_power_mw:.2f} MW"
+        f"  |  {100*r.efficiency:.2f}%"
+        if r
+        else "PLACE ALL FOUR COMPONENTS"
+    )
+
+    f.add_annotation(
+        x=5,
+        y=2.8,
+        text=center_text,
+        showarrow=False,
+        font=dict(
+            color=CYAN,
+            size=16,
+        ),
+    )
+
+    # Illustrative flow particles
+    if r is not None and focus is None:
+
+        path = [
+            (1, 1),
+            (1, 5),
+            (9, 5),
+            (9, 1),
+            (1, 1),
+        ]
+
+        def position(progress):
+
+            t = (progress % 1.0) * 4
+            segment = min(int(t), 3)
+            u = t - segment
+
+            ax, ay = path[segment]
+            bx, by = path[segment + 1]
+
+            return (
+                ax + (bx - ax) * u,
+                ay + (by - ay) * u,
+            )
+
+        px, py = zip(
+            *[
+                position(j / 4)
+                for j in range(4)
+            ]
+        )
+
+        f.add_trace(
+            go.Scatter(
+                x=px,
+                y=py,
+                mode="markers",
+                marker=dict(
+                    size=12,
+                    color="#EFFFFF",
+                    line=dict(
+                        color=CYAN,
+                        width=2,
+                    ),
+                ),
+                hoverinfo="skip",
+                showlegend=False,
             )
         )
 
-    fig.add_annotation(
-        x=4.5,
-        y=2.9,
-        text=f"<b>{r['net_mw']:.2f} MW NET</b>",
-        showarrow=False,
-        font=dict(color=TEXT, size=19)
-    )
+        frames = []
 
-    fig.add_annotation(
-        x=4.5,
-        y=2.35,
-        text=f"Efficiency: {r['eta']:.2f}%",
-        showarrow=False,
-        font=dict(color=CYAN, size=15)
-    )
+        for k in range(24):
 
-    fig.update_layout(
-        height=380,
-        paper_bgcolor=PANEL,
-        plot_bgcolor=PANEL,
-        margin=dict(l=5, r=5, t=5, b=5),
-        xaxis=dict(range=[-0.4, 9.5], visible=False),
-        yaxis=dict(range=[0.1, 5], visible=False),
-        showlegend=False
-    )
+            positions = [
+                position(j / 4 + k / 24)
+                for j in range(4)
+            ]
 
-    return fig
-
-
-# ============================================================
-# 10. T-S DIAGRAM
-# ============================================================
-
-def ts_figure(r):
-
-    fig = go.Figure()
-
-    temperatures, sf, sg = saturation_dome()
-
-    fig.add_trace(
-        go.Scatter(
-            x=sf,
-            y=temperatures,
-            mode="lines",
-            name="Saturated liquid",
-            line=dict(color=CYAN, width=2)
-        )
-    )
-
-    fig.add_trace(
-        go.Scatter(
-            x=sg,
-            y=temperatures,
-            mode="lines",
-            name="Saturated vapor",
-            line=dict(color=CYAN, width=2)
-        )
-    )
-
-    try:
-
-        paths = process_paths(
-            *(r["input"][k] for k in BASE)
-        )
-
-        colors = {
-            "Pump": "#6d9aff",
-            "Boiler": ORANGE,
-            "Turbine": GREEN,
-            "Condenser": "#f6ce6c"
-        }
-
-        for name, (s, t) in paths.items():
-
-            fig.add_trace(
-                go.Scatter(
-                    x=s,
-                    y=t,
-                    mode="lines",
-                    name=name,
-                    line=dict(
-                        color=colors[name],
-                        width=3
-                    )
+            frames.append(
+                go.Frame(
+                    data=[
+                        go.Scatter(
+                            x=[
+                                p[0]
+                                for p in positions
+                            ],
+                            y=[
+                                p[1]
+                                for p in positions
+                            ],
+                            mode="markers",
+                            marker=dict(
+                                size=12,
+                                color="#EFFFFF",
+                                line=dict(
+                                    color=CYAN,
+                                    width=2,
+                                ),
+                            ),
+                        )
+                    ],
+                    traces=[4],
+                    name=str(k),
                 )
             )
 
-    except Exception as err:
+        f.frames = frames
 
-        st.warning(
-            f"Process paths could not be drawn: {err}"
+        f.update_layout(
+            updatemenus=[
+                dict(
+                    type="buttons",
+                    showactive=False,
+                    x=.03,
+                    y=.03,
+                    xanchor="left",
+                    yanchor="bottom",
+                    buttons=[
+                        dict(
+                            label="▶ Animate flow",
+                            method="animate",
+                            args=[
+                                None,
+                                dict(
+                                    frame=dict(
+                                        duration=95,
+                                        redraw=True,
+                                    ),
+                                    transition=dict(
+                                        duration=0
+                                    ),
+                                    fromcurrent=True,
+                                    mode="immediate",
+                                ),
+                            ],
+                        ),
+                        dict(
+                            label="Ⅱ Pause",
+                            method="animate",
+                            args=[
+                                [None],
+                                dict(
+                                    frame=dict(
+                                        duration=0,
+                                        redraw=False,
+                                    ),
+                                    mode="immediate",
+                                ),
+                            ],
+                        ),
+                    ],
+                )
+            ]
         )
 
-    fig.add_trace(
+    f.update_layout(
+        height=425,
+        paper_bgcolor=PANEL,
+        plot_bgcolor=PANEL,
+        margin=dict(
+            l=8,
+            r=8,
+            t=8,
+            b=8,
+        ),
+        xaxis=dict(
+            visible=False,
+            range=[-1, 11],
+            fixedrange=True,
+        ),
+        yaxis=dict(
+            visible=False,
+            range=[-.3, 6.5],
+            fixedrange=True,
+        ),
+        showlegend=False,
+        dragmode=False,
+    )
+
+    return f
+
+# ============================================================
+# TEMPERATURE-ENTROPY DIAGRAM
+# ============================================================
+
+@st.cache_data(show_spinner=False)
+def dome_cache():
+
+    return saturation_dome(105)
+
+
+@st.cache_data(show_spinner=False)
+def paths_cache(x):
+
+    return cycle_paths(x, 30)
+
+
+def ts_chart(x, r):
+
+    f = go.Figure()
+    dome = dome_cache()
+
+    if dome:
+
+        for idx, label in [
+            (0, "Sat. liquid"),
+            (1, "Sat. vapor"),
+        ]:
+
+            f.add_trace(
+                go.Scatter(
+                    x=[
+                        d[idx]
+                        for d in dome
+                    ],
+                    y=[
+                        d[2]
+                        for d in dome
+                    ],
+                    mode="lines",
+                    name=label,
+                    line=dict(
+                        color="#3f89a6",
+                        width=2,
+                    ),
+                )
+            )
+
+    try:
+
+        for name, points in paths_cache(x).items():
+
+            f.add_trace(
+                go.Scatter(
+                    x=[
+                        v[0]
+                        for v in points
+                    ],
+                    y=[
+                        v[1]
+                        for v in points
+                    ],
+                    mode="lines",
+                    name=name,
+                    line=dict(
+                        color=PALETTE[name],
+                        width=3,
+                    ),
+                )
+            )
+
+    except (ValueError, RuntimeError) as exc:
+
+        st.caption(
+            "Illustrative process paths unavailable: "
+            + str(exc)
+        )
+
+    f.add_trace(
         go.Scatter(
-            x=r["s"],
-            y=r["T"],
+            x=[
+                q.entropy_kj_kgk
+                for q in r.states
+            ],
+            y=[
+                q.temperature_c
+                for q in r.states
+            ],
             mode="markers+text",
             text=["1", "2", "3", "4"],
             textposition="top right",
             name="States",
             marker=dict(
                 color="white",
-                size=9
-            )
+                size=9,
+            ),
         )
     )
 
-    return chart_layout(
-        fig,
-        410,
-        "Entropy, s (kJ/kg-K)",
-        "Temperature (°C)"
+    f.update_xaxes(
+        title="Specific entropy, kJ/(kg·K)"
     )
 
+    f.update_yaxes(
+        title="Temperature, °C"
+    )
+
+    return style(f, 425)
 
 # ============================================================
-# 11. STATE PROPERTIES AND METRICS
+# METRICS AND WARNINGS
 # ============================================================
 
-def state_df(r):
+def metrics(r):
 
-    return pd.DataFrame({
-        "State": [1, 2, 3, 4],
-        "Pressure (kPa)": r["P"],
-        "Temperature (°C)": r["T"],
-        "Enthalpy (kJ/kg)": r["h"],
-        "Entropy (kJ/kg-K)": r["s"],
-        "Quality": r["q"]
-    })
+    cols = st.columns(5)
 
+    values = [
+        (
+            "NET OUTPUT",
+            f"{r.net_power_mw:.2f} MW"
+        ),
+        (
+            "THERMAL EFF.",
+            f"{r.efficiency*100:.2f}%"
+        ),
+        (
+            "TURBINE",
+            f"{r.turbine_power_mw:.2f} MW"
+        ),
+        (
+            "BACK-WORK",
+            f"{r.back_work_ratio*100:.2f}%"
+        ),
+        (
+            "EXHAUST",
+            (
+                f"{r.states[3].quality:.3f}"
+                if r.states[3].quality is not None
+                else "Superheated"
+            ),
+        ),
+    ]
 
-def summary_metrics(r):
-
-    a, b, c, d = st.columns(4)
-
-    a.metric(
-        "Net power",
-        f"{r['net_mw']:.2f} MW"
-    )
-
-    b.metric(
-        "Thermal efficiency",
-        f"{r['eta']:.2f}%"
-    )
-
-    c.metric(
-        "Turbine output",
-        f"{r['turbine_mw']:.2f} MW"
-    )
-
-    quality = r["q"][3]
-
-    d.metric(
-        "Exhaust quality",
-        "Superheated"
-        if quality is None
-        else f"{quality:.3f}"
-    )
-
-
-def quality_ok(r):
-
-    q = r["q"][3]
-
-    return q is None or q >= 0.85
-
-
-def record_mission(number):
-
-    st.session_state.mission_completed.add(number)
-
-
-# ============================================================
-# 12. NAVIGATION AND SIDEBAR CONTROLS
-# ============================================================
-
-st.sidebar.title("⚡ RANKINELAB")
-st.sidebar.caption("Interactive Power Plant Academy")
-
-page = st.sidebar.radio(
-    "Navigation",
-    [
-        "Power plant",
-        "Six missions",
-        "Guided plant tour",
-        "Compare",
-        "Investigations",
-        "Validation"
-    ],
-    label_visibility="collapsed"
-)
-
-st.sidebar.divider()
-
-with st.sidebar.expander(
-    "⚙️ Operating controls",
-    expanded=(page == "Power plant")
-):
-
-    with st.form("controls"):
-
-        pending = {}
-
-        for key in BASE:
-
-            step = (
-                100.0 if key == "boiler_kpa"
-                else 0.5 if key == "condenser_kpa"
-                else 1.0
-            )
-
-            pending[key] = st.number_input(
-                LABELS[key],
-                min_value=LIMITS[key][0],
-                max_value=LIMITS[key][1],
-                value=float(
-                    st.session_state.settings[key]
-                ),
-                step=step,
-                key="field_" + key
-            )
-
-        applied = st.form_submit_button(
-            "Apply operating conditions",
-            use_container_width=True
-        )
-
-        if applied:
-
-            try:
-
-                solve(pending)
-
-                st.session_state.settings = pending.copy()
-
-                st.success(
-                    "Operating conditions updated."
-                )
-
-            except Exception as exc:
-
-                st.error(str(exc))
-
-    if st.button(
-        "Reset to baseline",
-        use_container_width=True
+    for col, (label, value) in zip(
+        cols,
+        values,
     ):
 
-        st.session_state.settings = BASE.copy()
+        col.metric(label, value)
 
-        for key in BASE:
 
-            st.session_state["field_" + key] = (
-                float(BASE[key])
-            )
+def show_notes(r):
 
-        st.rerun()
+    for note in r.warnings:
+        st.warning(note)
 
-st.sidebar.caption(
-    "Steady-state model · Pure water · "
-    "No line pressure losses"
-)
+# ============================================================
+# SIDEBAR AND OPERATING CONTROLS
+# ============================================================
+
+def controls():
+
+    st.sidebar.markdown(
+        '<span class="kicker">USC / AME 310</span>',
+        unsafe_allow_html=True,
+    )
+
+    st.sidebar.title("⚡ RANKINELAB")
+
+    menu = st.sidebar.radio(
+        "Explore",
+        [
+            "Control Room",
+            "Build the Cycle",
+            "Mission Academy",
+            "Guided Tour",
+            "Compare",
+            "Investigations",
+            "Validation",
+        ],
+        label_visibility="collapsed",
+    )
+
+    st.sidebar.divider()
+
+    with st.sidebar.expander(
+        "OPERATING CONSOLE",
+        expanded=(menu == "Control Room"),
+    ):
+
+        with st.form("operating_form"):
+
+            values = {}
+
+            for k, (
+                label,
+                lo,
+                hi,
+                step,
+            ) in INPUTS.items():
+
+                v = getattr(
+                    st.session_state.settings,
+                    k,
+                )
+
+                if k in (
+                    "turbine_eff",
+                    "pump_eff",
+                ):
+
+                    values[k] = (
+                        st.slider(
+                            label,
+                            60,
+                            100,
+                            int(round(v * 100)),
+                            key="field_" + k,
+                        ) / 100
+                    )
+
+                else:
+
+                    values[k] = st.number_input(
+                        label,
+                        min_value=lo,
+                        max_value=hi,
+                        value=float(v),
+                        step=step,
+                        key="field_" + k,
+                    )
+
+            if st.form_submit_button(
+                "Apply & recalculate",
+                type="primary",
+                use_container_width=True,
+            ):
+
+                try:
+
+                    trial = Settings(**values)
+                    solve(trial)
+
+                    st.session_state.settings = trial
+                    st.rerun()
+
+                except (
+                    ValueError,
+                    RuntimeError,
+                ) as exc:
+
+                    st.error(str(exc))
+
+        if st.button(
+            "Reset reference cycle",
+            use_container_width=True,
+        ):
+
+            st.session_state.settings = Settings()
+
+            for k in INPUTS:
+                st.session_state.pop(
+                    "field_" + k,
+                    None,
+                )
+
+            st.rerun()
+
+    st.sidebar.progress(
+        len(st.session_state.completed) / 6,
+        text=(
+            "Mission progress: "
+            f"{len(st.session_state.completed)}/6"
+        ),
+    )
+
+    st.sidebar.caption(
+        "Steady-flow, pure water · IAPWS-IF97"
+    )
+
+    return menu
+
+
+menu = controls()
 
 try:
 
-    r = solve(st.session_state.settings)
+    x = st.session_state.settings
+    r = solve(x)
 
-except Exception as err:
+except (ValueError, RuntimeError) as exc:
 
     st.error(
-        f"Current operating point is invalid: {err}"
+        "Invalid operating point: "
+        + str(exc)
     )
 
     st.stop()
 
-
 # ============================================================
-# 13. APPLICATION HEADER
+# MAIN HEADER
 # ============================================================
 
-st.title("RANKINELAB / STEAM POWER PLANT")
+st.markdown(
+    """
+    <div class="hero">
+      <span class="kicker">
+        RANKINELAB / POWER PLANT ACADEMY
+      </span>
 
-st.caption(
-    "Four-state Rankine thermodynamics · "
-    "CoolProp steam properties · "
-    "Six interactive engineering missions"
+      <h1>Engineer the power of steam.</h1>
+
+      <p>
+        Explore the cycle. Operate a virtual plant.
+        Solve engineering challenges using real
+        steam properties.
+      </p>
+
+      <span class="pill">IAPWS-IF97</span>
+      &nbsp;
+      <span class="pill">6 MISSIONS</span>
+      &nbsp;
+      <span class="pill">LIVE CALCULATIONS</span>
+    </div>
+    """,
+    unsafe_allow_html=True,
 )
 
-
 # ============================================================
-# PAGE 1 - POWER PLANT
+# PAGE 1 - CONTROL ROOM
 # ============================================================
 
-if page == "Power plant":
+if menu == "Control Room":
 
-    summary_metrics(r)
+    st.subheader(
+        "Live plant performance"
+    )
 
-    left, right = st.columns([1.1, 1])
+    metrics(r)
+    show_notes(r)
 
-    with left:
+    c1, c2 = st.columns(
+        [1.08, 1]
+    )
 
-        st.subheader("Power plant schematic")
+    with c1:
+
+        st.markdown(
+            "#### Power cycle · four connected devices"
+        )
 
         st.plotly_chart(
-            plant_figure(r),
-            use_container_width=True
+            graph(r),
+            use_container_width=True,
+            config={
+                "displayModeBar": False
+            },
         )
+
+        st.caption(
+            "Arrows show working-fluid circulation. "
+            "These are steady-state results, not a "
+            "time-dependent startup calculation."
+        )
+
+    with c2:
+
+        st.markdown(
+            "#### Temperature–entropy diagram"
+        )
+
+        st.plotly_chart(
+            ts_chart(x, r),
+            use_container_width=True,
+        )
+
+        st.caption(
+            "Intermediate pump and turbine curves "
+            "are illustrative constant-efficiency paths. "
+            "Endpoints are calculated thermodynamic states."
+        )
+
+    st.markdown(
+        "#### Explore the equipment"
+    )
+
+    buttons = st.columns(4)
+
+    for col, name in zip(
+        buttons,
+        COMPONENTS,
+    ):
+
+        if col.button(
+            name + " · Learn",
+            key="learn_" + name,
+            use_container_width=True,
+        ):
+
+            title, body, eq, insight = LESSONS[name]
+
+            teaching_popup(
+                title,
+                body + "\n\n" + insight,
+                eq,
+            )
+
+    st.markdown(
+        "#### State-property table"
+    )
+
+    df = pd.DataFrame(
+        state_rows(r)
+    ).rename(
+        columns={
+            "number": "State",
+            "pressure_kpa": "P (kPa)",
+            "temperature_c": "T (°C)",
+            "enthalpy_kj_kg": "h (kJ/kg)",
+            "entropy_kj_kgk": "s (kJ/kg·K)",
+            "quality": "x",
+            "phase": "Phase",
+        }
+    )
+
+    st.dataframe(
+        df.round(4),
+        hide_index=True,
+        use_container_width=True,
+    )
+
+    st.download_button(
+        "Export states CSV",
+        df.to_csv(index=False),
+        file_name="rankine_states.csv",
+        mime="text/csv",
+    )
+
+    st.markdown(
+        "#### Energy transfers"
+    )
+
+    m1, m2, m3, m4 = st.columns(4)
+
+    for col, title, value in zip(
+        [m1, m2, m3, m4],
+        [
+            "Heat in",
+            "Heat out",
+            "Pump input",
+            "Turbine output",
+        ],
+        [
+            r.heat_in_mw,
+            r.heat_out_mw,
+            r.pump_power_mw,
+            r.turbine_power_mw,
+        ],
+    ):
+
+        col.metric(
+            title,
+            f"{value:.2f} MW",
+        )
+
+    with st.expander(
+        "Calculate steam flow from a net-power target"
+    ):
+
+        target = st.number_input(
+            "Target net power · MW",
+            min_value=1.,
+            max_value=200.,
+            value=45.,
+            step=1.,
+        )
+
+        target_flow = required_flow(
+            target,
+            x,
+        )
+
+        st.metric(
+            "Required flow at current cycle conditions",
+            f"{target_flow:.2f} kg/s",
+        )
+
+        if target_flow > 200:
+
+            st.warning(
+                "Required flow exceeds modeled "
+                "200 kg/s range."
+            )
+
+# ============================================================
+# PAGE 2 - BUILD THE CYCLE
+# ============================================================
+
+elif menu == "Build the Cycle":
+
+    st.markdown(
+        "### Mission 04 · Assemble a complete Rankine cycle"
+    )
+
+    st.write(
+        "Follow the arrows starting at the lower-left "
+        "pump position. Drag exactly one component "
+        "from the equipment bay into each of the "
+        "four labeled slots. The slots map to the "
+        "schematic above them."
+    )
+
+    if st.session_state.build_board is None:
+
+        locations = [
+            "LOWER LEFT",
+            "UPPER LEFT",
+            "UPPER RIGHT",
+            "LOWER RIGHT",
+        ]
+
+        st.session_state.build_board = [
+            {
+                "header": f"SLOT {i+1} · {loc}",
+                "items": [],
+            }
+            for i, loc in enumerate(locations)
+        ] + [
+            {
+                "header": "EQUIPMENT BAY · DRAG FROM HERE",
+                "items": [
+                    "Turbine",
+                    "Condenser",
+                    "Pump",
+                    "Boiler",
+                ],
+            }
+        ]
+
+    board = st.session_state.build_board
+
+    placed = [
+        box["items"][0]
+        if len(box["items"]) == 1
+        else None
+        for box in board[:4]
+    ]
+
+    st.plotly_chart(
+        graph(
+            slots=placed,
+            r=(
+                r
+                if st.session_state.build_completed
+                else None
+            ),
+        ),
+        use_container_width=True,
+        config={
+            "displayModeBar": False
+        },
+    )
+
+    st.markdown(
+        """
+        <div class="panel">
+          <b>ASSEMBLY BAY</b>
+          <p>
+            Drag parts into the four numbered zones.
+            Return any extra parts to the equipment bay.
+            The drawing updates when Streamlit receives
+            your new placements.
+          </p>
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
+
+    custom_css = """
+    .sortable-component {
+        background: transparent !important;
+        color: #eef7ff !important;
+    }
+
+    .sortable-container {
+        background: #16273c !important;
+        border: 2px dashed #4c89a4 !important;
+        border-radius: 12px !important;
+        margin: 7px 0 !important;
+        padding: 9px !important;
+        min-height: 65px !important;
+    }
+
+    .sortable-container-header {
+        background: transparent !important;
+        color: #8cdeef !important;
+        font-weight: 700 !important;
+        font-size: 13px !important;
+    }
+
+    .sortable-container-body {
+        background: transparent !important;
+        min-height: 27px !important;
+    }
+
+    .sortable-item {
+        background: #2b6797 !important;
+        border: 1px solid #80dcf3 !important;
+        color: white !important;
+        border-radius: 9px !important;
+        padding: 10px !important;
+        margin: 5px !important;
+        font-weight: 700 !important;
+        cursor: grab !important;
+    }
+    """
+
+    updated = sort_items(
+        board,
+        multi_containers=True,
+        custom_style=custom_css,
+        key=(
+            "build_"
+            + str(st.session_state.build_rev)
+        ),
+    )
+
+    st.session_state.build_board = updated
+
+    left, right = st.columns(2)
+
+    if left.button(
+        "Verify assembly",
+        type="primary",
+        use_container_width=True,
+    ):
+
+        invalid = (
+            any(
+                len(q["items"]) != 1
+                for q in updated[:4]
+            )
+            or len(updated[4]["items"]) != 0
+        )
+
+        if invalid:
+
+            st.error(
+                "Every cycle slot needs exactly one part "
+                "and the equipment bay must be empty."
+            )
+
+        else:
+
+            attempt = [
+                q["items"][0]
+                for q in updated[:4]
+            ]
+
+            correct = sum(
+                a == b
+                for a, b in zip(
+                    attempt,
+                    COMPONENTS,
+                )
+            )
+
+            if correct == 4:
+
+                st.session_state.build_completed = True
+
+                completed(
+                    4,
+                    "Your Rankine plant is correctly assembled.",
+                    "The pump pressurizes liquid, the boiler "
+                    "adds heat, the turbine extracts shaft "
+                    "work, and the condenser rejects heat. "
+                    "The cycle returns to its starting state.",
+                )
+
+            else:
+
+                st.warning(
+                    f"{correct}/4 slots are correct. "
+                    "Hint: saturated liquid first "
+                    "enters the pump."
+                )
+
+    if right.button(
+        "Reset assembly",
+        use_container_width=True,
+    ):
+
+        st.session_state.build_board = None
+        st.session_state.build_completed = False
+        st.session_state.build_rev += 1
+
+        st.rerun()
+
+    if st.session_state.build_completed:
+
+        st.success(
+            "Plant assembled! Explore each component "
+            "to unlock the underlying equations."
+        )
+
+        cols = st.columns(4)
+
+        for col, name in zip(
+            cols,
+            COMPONENTS,
+        ):
+
+            if col.button(
+                "Study " + name,
+                key="assembly_" + name,
+                use_container_width=True,
+            ):
+
+                h, b, e, takeaway = LESSONS[name]
+
+                teaching_popup(
+                    h,
+                    b + "\n\n" + takeaway,
+                    e,
+                )
+
+# ============================================================
+# PAGE 3 - SIX ENGINEERING MISSIONS
+# ============================================================
+
+elif menu == "Mission Academy":
+
+    st.markdown(
+        "### Six engineering missions"
+    )
+
+    catalog = [
+        (
+            "01",
+            "Power Delivery",
+            "Meet electrical demand within a flow cap",
+        ),
+        (
+            "02",
+            "Efficiency Challenge",
+            "Increase efficiency without an "
+            "excessively wet exhaust",
+        ),
+        (
+            "03",
+            "Balanced Plant",
+            "Meet power, efficiency, quality, "
+            "and flow limits",
+        ),
+        (
+            "04",
+            "Build the Plant",
+            "Assemble and understand the four machines",
+        ),
+        (
+            "05",
+            "Fault Detective",
+            "Compare sensors and identify a malfunction",
+        ),
+        (
+            "06",
+            "Operator Shift",
+            "Respond to three successive operating demands",
+        ),
+    ]
+
+    tiles = st.columns(3)
+
+    for i, (number, name, desc) in enumerate(catalog):
+
+        status = (
+            "COMPLETE"
+            if i + 1 in st.session_state.completed
+            else "READY"
+        )
+
+        tiles[i % 3].markdown(
+            f"""
+            <div class="panel">
+              <span class="kicker">
+                MISSION {number} · {status}
+              </span>
+              <h4>{name}</h4>
+              <small>{desc}</small>
+            </div>
+            """,
+            unsafe_allow_html=True,
+        )
+
+    mission = st.selectbox(
+        "Select challenge",
+        list(range(1, 7)),
+        format_func=lambda n: catalog[n-1][1],
+    )
+
+    if mission == 4:
 
         st.info(
-            "Arrows show the working-fluid direction. "
-            "This is a steady-flow schematic."
+            "Open **Build the Cycle** in the sidebar "
+            "to complete Mission 04."
         )
 
-    with right:
+    # --------------------------------------------------------
+    # Missions 1-3
+    # --------------------------------------------------------
 
-        st.subheader("Temperature–entropy diagram")
+    elif mission in (1, 2, 3):
 
-        st.plotly_chart(
-            ts_figure(r),
-            use_container_width=True
+        exit_dry = (
+            r.states[3].quality is None
+            or r.states[3].quality >= .85
         )
 
-    st.subheader("State properties and energy balances")
+        checks = {
+            1: [
+                (
+                    "Produce ≥45 MW",
+                    r.net_power_mw >= 45,
+                ),
+                (
+                    "Steam flow ≤55 kg/s",
+                    x.flow_kg_s <= 55,
+                ),
+            ],
 
-    a, b = st.columns([1.7, 1])
+            2: [
+                (
+                    "Efficiency ≥36%",
+                    r.efficiency >= .36,
+                ),
+                (
+                    "Exhaust quality ≥0.85 or superheated",
+                    exit_dry,
+                ),
+            ],
+
+            3: [
+                (
+                    "Power ≥45 MW",
+                    r.net_power_mw >= 45,
+                ),
+                (
+                    "Efficiency ≥36%",
+                    r.efficiency >= .36,
+                ),
+                (
+                    "Quality ≥0.85 or superheated",
+                    exit_dry,
+                ),
+                (
+                    "Flow ≤60 kg/s",
+                    x.flow_kg_s <= 60,
+                ),
+            ],
+        }[mission]
+
+        metrics(r)
+
+        st.markdown(
+            "#### Mission requirements"
+        )
+
+        for label, ok in checks:
+
+            st.write(
+                ("✅" if ok else "◻️")
+                + " "
+                + label
+            )
+
+        if st.button(
+            "Evaluate current plant",
+            type="primary",
+        ):
+
+            if all(
+                passed
+                for _, passed in checks
+            ):
+
+                explanations = {
+                    1: (
+                        "At fixed cycle conditions, net power "
+                        "scales with steam mass flow. Flow "
+                        "capacity is still a limiting constraint."
+                    ),
+                    2: (
+                        "Raising thermal efficiency is useful "
+                        "only if the exhaust state remains "
+                        "within the selected moisture constraint."
+                    ),
+                    3: (
+                        "A strong design balances multiple "
+                        "competing engineering criteria rather "
+                        "than optimizing only one output."
+                    ),
+                }
+
+                completed(
+                    mission,
+                    "All constraints achieved!",
+                    explanations[mission],
+                )
+
+            else:
+
+                st.error(
+                    "Conditions not yet met. Adjust the "
+                    "plant in the sidebar and try again."
+                )
+
+    # --------------------------------------------------------
+    # Mission 5: Fault Detective
+    # --------------------------------------------------------
+
+    elif mission == 5:
+
+        scenarios = [
+            (
+                "Turbine wear",
+                replace(
+                    Settings(),
+                    turbine_eff=.65,
+                ),
+                "Turbine efficiency decreased",
+            ),
+            (
+                "High back-pressure",
+                replace(
+                    Settings(),
+                    condenser_kpa=40,
+                ),
+                "Condenser pressure increased",
+            ),
+            (
+                "Insufficient superheat",
+                replace(
+                    Settings(),
+                    inlet_c=390,
+                ),
+                "Turbine inlet temperature decreased",
+            ),
+        ]
+
+        if st.button(
+            "Generate new fault"
+        ):
+
+            st.session_state.fault = random.randrange(3)
+
+        title, bad, answer = scenarios[
+            st.session_state.fault
+        ]
+
+        healthy = solve(Settings())
+        damaged = solve(bad)
+
+        st.caption(
+            "DIAGNOSTIC CASE · A plant is underperforming"
+        )
+
+        rows = []
+
+        readings = [
+            (
+                "Boiler pressure (kPa)",
+                8000,
+                8000,
+            ),
+            (
+                "Condenser pressure (kPa)",
+                10,
+                bad.condenser_kpa,
+            ),
+            (
+                "Inlet temperature (°C)",
+                480,
+                bad.inlet_c,
+            ),
+            (
+                "Turbine efficiency (%)",
+                85,
+                bad.turbine_eff * 100,
+            ),
+            (
+                "Net output (MW)",
+                healthy.net_power_mw,
+                damaged.net_power_mw,
+            ),
+            (
+                "Cycle efficiency (%)",
+                healthy.efficiency * 100,
+                damaged.efficiency * 100,
+            ),
+        ]
+
+        for label, healthy_v, bad_v in readings:
+
+            rows.append({
+                "Reading": label,
+                "Reference": healthy_v,
+                "Problem plant": bad_v,
+            })
+
+        st.dataframe(
+            pd.DataFrame(rows).round(2),
+            hide_index=True,
+            use_container_width=True,
+        )
+
+        guess = st.radio(
+            "Select the underlying cause",
+            [
+                scenario[2]
+                for scenario in scenarios
+            ],
+        )
+
+        if st.button(
+            "Submit diagnosis",
+            type="primary",
+        ):
+
+            if guess == answer:
+
+                completed(
+                    5,
+                    "Fault located.",
+                    "Comparing a plant against reference "
+                    "sensor readings reveals what changed. "
+                    "A thermodynamic diagnosis should connect "
+                    "that change to power and efficiency.",
+                )
+
+            else:
+
+                st.error(
+                    "Check which measured operating condition "
+                    "differs from the reference."
+                )
+
+    # --------------------------------------------------------
+    # Mission 6: Operator Shift
+    # --------------------------------------------------------
+
+    else:
+
+        stages = [
+            (
+                "Morning demand",
+                40,
+                45,
+                0,
+            ),
+            (
+                "Peak demand",
+                55,
+                60,
+                0,
+            ),
+            (
+                "Efficient night operation",
+                0,
+                70,
+                .36,
+            ),
+        ]
+
+        idx = st.session_state.shift
+
+        if idx >= 3:
+
+            st.success(
+                "Operator shift complete."
+            )
+
+            st.progress(1.)
+
+            if st.button(
+                "Restart shift"
+            ):
+
+                st.session_state.shift = 0
+                st.rerun()
+
+        else:
+
+            title, power, maxflow, eff = stages[idx]
+
+            st.progress(idx / 3)
+
+            st.subheader(
+                f"Checkpoint {idx+1} / 3 · {title}"
+            )
+
+            description = (
+                f"Flow must remain ≤{maxflow} kg/s. "
+            )
+
+            if eff == 0:
+
+                description += (
+                    f"Power must be ≥{power} MW."
+                )
+
+            else:
+
+                description += (
+                    f"Efficiency must be ≥{eff*100:.0f}% "
+                    "and exhaust quality ≥0.85 "
+                    "(or superheated)."
+                )
+
+            st.write(description)
+            metrics(r)
+
+            exhaust_ok = (
+                r.states[3].quality is None
+                or r.states[3].quality >= .85
+            )
+
+            ok = (
+                x.flow_kg_s <= maxflow
+                and (
+                    r.net_power_mw >= power
+                    if eff == 0
+                    else (
+                        r.efficiency >= eff
+                        and exhaust_ok
+                    )
+                )
+            )
+
+            if st.button(
+                "Approve operating conditions",
+                type="primary",
+            ):
+
+                if ok:
+
+                    st.session_state.shift += 1
+
+                    if st.session_state.shift == 3:
+                        st.session_state.completed.add(6)
+
+                    celebration(
+                        "Checkpoint passed",
+                        "Operators manage changing demands "
+                        "and equipment constraints. "
+                        "Engineering choices affect total "
+                        "power, efficiency and moisture.",
+                    )
+
+                else:
+
+                    st.error(
+                        "Not within the current "
+                        "operating constraints."
+                    )
+
+# ============================================================
+# PAGE 4 - GUIDED TOUR
+# ============================================================
+
+elif menu == "Guided Tour":
+
+    idx = st.session_state.tour
+    name = COMPONENTS[idx]
+
+    title, body, equation, takeaway = LESSONS[name]
+
+    st.caption(
+        "FOLLOW THE WATER · ONE MACHINE AT A TIME"
+    )
+
+    st.header(
+        f"{idx+1:02d} / 04 · {name}"
+    )
+
+    st.progress(
+        (idx+1) / 4
+    )
+
+    a, b = st.columns([1.15, 1])
 
     with a:
 
-        st.dataframe(
-            state_df(r).round(3),
-            hide_index=True,
-            use_container_width=True
-        )
-
-        st.download_button(
-            "Download state data (CSV)",
-            state_df(r).to_csv(index=False).encode(),
-            "rankinelab_states.csv",
-            "text/csv"
+        st.plotly_chart(
+            graph(r, focus=idx),
+            use_container_width=True,
+            config={
+                "displayModeBar": False
+            },
         )
 
     with b:
 
         st.markdown(
-            f"**Turbine work:** {r['wt']:.3f} kJ/kg  \n"
-            f"**Pump work:** {r['wp']:.3f} kJ/kg  \n"
-            f"**Heat added:** {r['qin']:.3f} kJ/kg  \n"
-            f"**Heat rejected:** {r['qout']:.3f} kJ/kg  \n"
-            f"**First-law closure:** "
-            f"{r['qin']-r['qout']-r['wn']:.2e} kJ/kg"
+            "### " + title
         )
 
-        if not quality_ok(r):
-
-            st.warning(
-                "Turbine exhaust quality is below "
-                "the illustrative limit of 0.85."
-            )
-
-
-# ============================================================
-# PAGE 2 - SIX MISSIONS
-# ============================================================
-
-elif page == "Six missions":
-
-    st.subheader("Choose a challenge")
-
-    missions = [
-        "1 · Power production",
-        "2 · Efficiency challenge",
-        "3 · Plant optimization",
-        "4 · Build the plant",
-        "5 · Thermodynamic detective",
-        "6 · Operator shift"
-    ]
-
-    selected = st.radio(
-        "Mission",
-        missions,
-        horizontal=True
-    )
-
-    idx = missions.index(selected) + 1
-
-    st.caption(
-        f"Completed missions this session: "
-        f"{len(st.session_state.mission_completed)} / 6"
-    )
-
-    # --------------------------------------------------------
-    # Missions 1, 2 and 3
-    # --------------------------------------------------------
-
-    if idx in (1, 2, 3):
-
-        st.markdown(
-            """
-            <div class="intro">
-            Adjust operating conditions in the sidebar.
-            Then evaluate whether your plant satisfies
-            the engineering requirements.
-            </div>
-            """,
-            unsafe_allow_html=True
-        )
-
-        if idx == 1:
-
-            checks = {
-                "Net power ≥ 45 MW":
-                    r["net_mw"] >= 45,
-
-                "Mass flow ≤ 55 kg/s":
-                    r["flow"] <= 55
-            }
-
-        elif idx == 2:
-
-            checks = {
-                "Efficiency ≥ 36%":
-                    r["eta"] >= 36,
-
-                "Exhaust quality ≥ 0.85 or superheated":
-                    quality_ok(r)
-            }
-
-        else:
-
-            checks = {
-                "Net power ≥ 45 MW":
-                    r["net_mw"] >= 45,
-
-                "Efficiency ≥ 36%":
-                    r["eta"] >= 36,
-
-                "Exhaust quality ≥ 0.85 or superheated":
-                    quality_ok(r),
-
-                "Mass flow ≤ 60 kg/s":
-                    r["flow"] <= 60
-            }
-
-        summary_metrics(r)
-
-        if st.button(
-            "Evaluate operating point",
-            type="primary"
-        ):
-
-            for name, passed in checks.items():
-
-                if passed:
-
-                    st.success(
-                        f"PASS · {name}"
-                    )
-
-                else:
-
-                    st.error(
-                        f"NOT MET · {name}"
-                    )
-
-            if all(checks.values()):
-
-                record_mission(idx)
-
-                st.balloons()
-
-                st.success(
-                    "Mission complete! "
-                    "All operating constraints satisfied."
-                )
-
-        with st.expander("What this mission teaches"):
-
-            if idx == 1:
-
-                st.write(
-                    "At fixed thermodynamic states, "
-                    "net power is proportional to "
-                    "steam mass flow rate."
-                )
-
-            elif idx == 2:
-
-                st.write(
-                    "Thermal efficiency improvements "
-                    "must be balanced against "
-                    "turbine exhaust moisture."
-                )
-
-            else:
-
-                st.write(
-                    "Power plant operation requires "
-                    "meeting power, efficiency, "
-                    "moisture and flow constraints."
-                )
-
-    # --------------------------------------------------------
-    # Mission 4 - Build the Power Plant
-    # --------------------------------------------------------
-
-    elif idx == 4:
-
-        st.markdown("### Build the Rankine Cycle")
-
-        st.write(
-            "Arrange the four components in the correct "
-            "flow order, beginning immediately after "
-            "the condenser."
-        )
-
-        starting_order = [
-            "Turbine",
-            "Pump",
-            "Condenser",
-            "Boiler"
-        ]
-
-        if HAS_DRAG:
-
-            result = sort_items(
-                starting_order,
-                key="rankine_drag_v1"
-            )
-
-        else:
-
-            st.warning(
-                "Drag-and-drop is unavailable. "
-                "Use the selection boxes instead."
-            )
-
-            result = [
-                st.selectbox(
-                    f"Position {i+1}",
-                    starting_order,
-                    index=i,
-                    key=f"build_{i}"
-                )
-                for i in range(4)
-            ]
-
-        if st.button(
-            "Check build",
-            type="primary"
-        ):
-
-            correct = [
-                "Pump",
-                "Boiler",
-                "Turbine",
-                "Condenser"
-            ]
-
-            if result == correct:
-
-                st.session_state.build_done = True
-
-                record_mission(4)
-
-                st.success(
-                    "Correct! "
-                    "Pump → Boiler → Turbine → "
-                    "Condenser → Pump."
-                )
-
-            else:
-
-                st.error(
-                    "Not quite. Start with the component "
-                    "that raises the liquid pressure."
-                )
-
-        if st.session_state.build_done:
-
-            st.plotly_chart(
-                plant_figure(r),
-                use_container_width=True
-            )
-
-            st.info(
-                "What you learned: the pump consumes work, "
-                "the boiler adds heat, the turbine produces "
-                "work, and the condenser rejects heat."
-            )
-
-    # --------------------------------------------------------
-    # Mission 5 - Thermodynamic Detective
-    # --------------------------------------------------------
-
-    elif idx == 5:
-
-        st.markdown("### Thermodynamic Detective")
-
-        st.write(
-            "Your plant is underperforming. "
-            "Compare the data against healthy operation "
-            "and identify the likely malfunction."
-        )
-
-        cases = {
-            "Excessive condenser pressure": (
-                {
-                    **BASE,
-                    "condenser_kpa": 40.0
-                },
-                "Condenser pressure is too high"
-            ),
-
-            "Turbine wear": (
-                {
-                    **BASE,
-                    "eta_t": 65.0
-                },
-                "Turbine efficiency has fallen"
-            ),
-
-            "Reduced inlet temperature": (
-                {
-                    **BASE,
-                    "inlet_c": 390.0
-                },
-                "Turbine inlet temperature is too low"
-            )
-        }
-
-        if "fault" not in st.session_state:
-
-            st.session_state.fault = "Turbine wear"
-
-        if st.button("Generate a new fault"):
-
-            st.session_state.fault = random.choice(
-                list(cases)
-            )
-
-        fault_settings, correct_answer = cases[
-            st.session_state.fault
-        ]
-
-        problem = solve(fault_settings)
-        healthy = solve(BASE)
-
-        data = pd.DataFrame({
-            "Metric": [
-                "Boiler pressure (kPa)",
-                "Condenser pressure (kPa)",
-                "Inlet temperature (°C)",
-                "Turbine efficiency (%)",
-                "Net power (MW)",
-                "Cycle efficiency (%)"
-            ],
-
-            "Healthy": [
-                BASE["boiler_kpa"],
-                BASE["condenser_kpa"],
-                BASE["inlet_c"],
-                BASE["eta_t"],
-                healthy["net_mw"],
-                healthy["eta"]
-            ],
-
-            "Problem plant": [
-                fault_settings["boiler_kpa"],
-                fault_settings["condenser_kpa"],
-                fault_settings["inlet_c"],
-                fault_settings["eta_t"],
-                problem["net_mw"],
-                problem["eta"]
-            ]
-        })
-
-        st.dataframe(
-            data.round(2),
-            hide_index=True,
-            use_container_width=True
-        )
-
-        answer = st.radio(
-            "Most likely fault",
-            [
-                "Condenser pressure is too high",
-                "Turbine efficiency has fallen",
-                "Turbine inlet temperature is too low"
-            ],
-            key="fault_answer"
-        )
-
-        if st.button(
-            "Submit diagnosis",
-            type="primary"
-        ):
-
-            if answer == correct_answer:
-
-                record_mission(5)
-
-                st.success(
-                    "Correct! You identified the "
-                    "underperforming component or condition."
-                )
-
-            else:
-
-                st.error(
-                    "Try again. Identify which parameter "
-                    "changed from the healthy reference."
-                )
-
-    # --------------------------------------------------------
-    # Mission 6 - Power Plant Operator
-    # --------------------------------------------------------
-
-    else:
-
-        st.markdown(
-            "### Power Plant Operator — Three Checkpoints"
-        )
-
-        st.write(
-            "Operate a power plant through a changing "
-            "daily demand cycle. Complete each stage "
-            "before advancing."
-        )
-
-        stage = st.session_state.operator_stage
-
-        targets = [
-            (
-                "Morning demand",
-                "Generate at least 40 MW "
-                "with flow ≤ 45 kg/s.",
-                lambda q:
-                    q["net_mw"] >= 40
-                    and q["flow"] <= 45
-            ),
-
-            (
-                "Peak demand",
-                "Generate at least 55 MW "
-                "with flow ≤ 60 kg/s.",
-                lambda q:
-                    q["net_mw"] >= 55
-                    and q["flow"] <= 60
-            ),
-
-            (
-                "Efficient night operation",
-                "Achieve at least 36% efficiency "
-                "with acceptable exhaust quality.",
-                lambda q:
-                    q["eta"] >= 36
-                    and quality_ok(q)
-            )
-        ]
-
-        if stage >= 3:
-
-            st.progress(1.0)
-
-            st.success(
-                "Shift complete! "
-                "You balanced energy demand, flow "
-                "capacity and thermodynamic efficiency."
-            )
-
-            record_mission(6)
-
-            if st.button("Restart operator shift"):
-
-                st.session_state.operator_stage = 0
-                st.rerun()
-
-        else:
-
-            title, description, test = targets[stage]
-
-            st.progress(stage / 3)
-
-            st.subheader(
-                f"Checkpoint {stage+1}: {title}"
-            )
-
-            st.write(description)
-
-            summary_metrics(r)
-
-            if st.button(
-                "Validate checkpoint",
-                type="primary"
-            ):
-
-                if test(r):
-
-                    st.session_state.operator_stage += 1
-
-                    st.success(
-                        "Checkpoint passed."
-                    )
-
-                    st.rerun()
-
-                else:
-
-                    st.error(
-                        "Operating targets not satisfied. "
-                        "Adjust the plant controls."
-                    )
-
-
-# ============================================================
-# PAGE 3 - GUIDED PLANT TOUR
-# ============================================================
-
-elif page == "Guided plant tour":
-
-    tour_components = [
-        "Pump",
-        "Boiler",
-        "Turbine",
-        "Condenser"
-    ]
-
-    descriptions = [
-        (
-            "1 → 2",
-            "The pump raises the pressure of saturated "
-            "liquid water. It consumes mechanical work.",
-            r"w_p=h_2-h_1",
-            r["wp"]
-        ),
-
-        (
-            "2 → 3",
-            "The boiler adds heat at approximately "
-            "constant pressure, producing superheated steam.",
-            r"q_{in}=h_3-h_2",
-            r["qin"]
-        ),
-
-        (
-            "3 → 4",
-            "The turbine expands steam and produces "
-            "shaft work. Irreversible expansion "
-            "increases entropy.",
-            r"w_t=h_3-h_4",
-            r["wt"]
-        ),
-
-        (
-            "4 → 1",
-            "The condenser rejects heat and returns "
-            "the working fluid to saturated liquid.",
-            r"q_{out}=h_4-h_1",
-            r["qout"]
-        )
-    ]
-
-    step = st.session_state.tour_step
-
-    st.progress((step+1)/4)
-
-    st.subheader(
-        f"Component {step+1} of 4: "
-        f"{tour_components[step]}"
-    )
-
-    left, right = st.columns([1.3, 1])
-
-    with left:
-
-        st.plotly_chart(
-            plant_figure(
-                r,
-                focus=tour_components[step]
-            ),
-            use_container_width=True
-        )
-
-    with right:
-
-        state_range, description, equation, value = (
-            descriptions[step]
-        )
-
-        st.markdown(
-            f"**Thermodynamic states:** {state_range}"
-        )
-
-        st.write(description)
-
+        st.write(body)
         st.latex(equation)
 
-        st.metric(
-            "Specific energy transfer",
-            f"{value:.2f} kJ/kg"
+        st.info(
+            "**What you learned:** "
+            + takeaway
         )
 
-        with st.expander(
-            "What happens to the working fluid?"
+        if st.button(
+            "Open lesson pop-up"
         ):
 
-            st.write(
-                "Compare the inlet and outlet pressure, "
-                "enthalpy and temperature values on "
-                "the Power Plant page."
+            teaching_popup(
+                title,
+                body + "\n\n" + takeaway,
+                equation,
             )
 
     back, forward = st.columns(2)
 
-    with back:
+    if back.button(
+        "← Previous",
+        disabled=idx == 0,
+        use_container_width=True,
+    ):
 
-        if st.button(
-            "← Previous",
-            disabled=step == 0
-        ):
+        st.session_state.tour -= 1
+        st.rerun()
 
-            st.session_state.tour_step -= 1
-            st.rerun()
+    if forward.button(
+        "Next →",
+        disabled=idx == 3,
+        use_container_width=True,
+    ):
 
-    with forward:
+        st.session_state.tour += 1
+        st.rerun()
 
-        if st.button(
-            "Next component →",
-            disabled=step == 3
-        ):
-
-            st.session_state.tour_step += 1
-            st.rerun()
-
-    if step == 3:
+    if idx == 3:
 
         st.success(
-            "You have completed the Rankine cycle."
+            "Tour complete. Net cycle work equals "
+            "heat supplied minus heat rejected."
         )
-
-        st.write(
-            "Turbine work minus pump work equals "
-            "net cycle work. It also equals heat "
-            "input minus heat rejection."
-        )
-
-        st.plotly_chart(
-            ts_figure(r),
-            use_container_width=True
-        )
-
 
 # ============================================================
-# PAGE 4 - COMPARISON
+# PAGE 5 - COMPARISON STUDIO
 # ============================================================
 
-elif page == "Compare":
+elif menu == "Compare":
 
-    st.subheader("Compare Operating Strategies")
-
-    c1, c2, c3 = st.columns(3)
-
-    if c1.button("Save current as Case A"):
-
-        st.session_state.case_a = (
-            st.session_state.settings.copy()
-        )
-
-    if c2.button("Save current as Case B"):
-
-        st.session_state.case_b = (
-            st.session_state.settings.copy()
-        )
+    st.header(
+        "Operating strategy studio"
+    )
 
     presets = {
-        "Baseline": BASE,
-
-        "Higher inlet temperature": {
-            **BASE,
-            "inlet_c": 550
-        },
-
-        "Low condenser pressure": {
-            **BASE,
-            "condenser_kpa": 5
-        },
-
-        "Ideal components": {
-            **BASE,
-            "eta_t": 100,
-            "eta_p": 100
-        },
-
-        "Mission 3 example": {
-            **BASE,
-            "boiler_kpa": 12000,
-            "condenser_kpa": 5,
-            "inlet_c": 600,
-            "flow": 50
-        }
+        "Saved A": st.session_state.case_a,
+        "Saved B": st.session_state.case_b,
+        "Baseline": Settings(),
+        "Higher inlet temperature": replace(
+            Settings(),
+            inlet_c=550,
+        ),
+        "Lower condenser pressure": replace(
+            Settings(),
+            condenser_kpa=5,
+        ),
+        "Ideal equipment": replace(
+            Settings(),
+            turbine_eff=1,
+            pump_eff=1,
+        ),
+        "High-performance scenario": Settings(
+            12000,
+            5,
+            600,
+            50,
+            .85,
+            .85,
+        ),
     }
 
-    with c3:
+    a, b = st.columns(2)
 
-        st.caption(
-            "You can also compare preset configurations."
-        )
+    if a.button(
+        "Save current → Case A"
+    ):
 
-    ca, cb = st.columns(2)
+        st.session_state.case_a = x
+        st.rerun()
 
-    with ca:
+    if b.button(
+        "Save current → Case B"
+    ):
 
-        preset_a = st.selectbox(
-            "Case A",
-            ["Saved A"] + list(presets),
-            key="preset_a"
-        )
+        st.session_state.case_b = x
+        st.rerun()
 
-        av = (
-            st.session_state.case_a
-            if preset_a == "Saved A"
-            else presets[preset_a]
-        )
-
-    with cb:
-
-        preset_b = st.selectbox(
-            "Case B",
-            ["Saved B"] + list(presets),
-            key="preset_b"
-        )
-
-        bv = (
-            st.session_state.case_b
-            if preset_b == "Saved B"
-            else presets[preset_b]
-        )
-
-    a = solve(av)
-    b = solve(bv)
-
-    metric_names = [
-        "Efficiency (%)",
-        "Net power (MW)",
-        "Turbine power (MW)",
-        "Pump input (MW)",
-        "Heat input (MW)"
-    ]
-
-    values_a = [
-        a["eta"],
-        a["net_mw"],
-        a["turbine_mw"],
-        a["pump_mw"],
-        a["heat_mw"]
-    ]
-
-    values_b = [
-        b["eta"],
-        b["net_mw"],
-        b["turbine_mw"],
-        b["pump_mw"],
-        b["heat_mw"]
-    ]
-
-    changes = [
-        100 * (y-x)/x if x else np.nan
-        for x, y in zip(values_a, values_b)
-    ]
-
-    df = pd.DataFrame({
-        "Metric": metric_names,
-        "Case A": values_a,
-        "Case B": values_b,
-        "Change (%)": changes
-    })
-
-    st.dataframe(
-        df.round(3),
-        hide_index=True,
-        use_container_width=True
+    pick_a = a.selectbox(
+        "Scenario A",
+        list(presets),
+        index=0,
     )
 
-    fig = make_subplots(
+    pick_b = b.selectbox(
+        "Scenario B",
+        list(presets),
+        index=1,
+    )
+
+    sa = presets[pick_a]
+    sb = presets[pick_b]
+
+    ra = solve(sa)
+    rb = solve(sb)
+
+    fields = [
+        (
+            "Efficiency (%)",
+            100 * ra.efficiency,
+            100 * rb.efficiency,
+        ),
+        (
+            "Net power (MW)",
+            ra.net_power_mw,
+            rb.net_power_mw,
+        ),
+        (
+            "Specific net work (kJ/kg)",
+            ra.net_work,
+            rb.net_work,
+        ),
+        (
+            "Heat supplied (MW)",
+            ra.heat_in_mw,
+            rb.heat_in_mw,
+        ),
+        (
+            "Steam flow (kg/s)",
+            sa.flow_kg_s,
+            sb.flow_kg_s,
+        ),
+        (
+            "Back-work ratio (%)",
+            100 * ra.back_work_ratio,
+            100 * rb.back_work_ratio,
+        ),
+    ]
+
+    table = pd.DataFrame([
+        {
+            "Metric": label,
+            "A": v1,
+            "B": v2,
+            "Change (%)": (
+                100 * (v2-v1) / v1
+                if v1
+                else None
+            ),
+        }
+        for label, v1, v2 in fields
+    ])
+
+    st.dataframe(
+        table.round(3),
+        hide_index=True,
+        use_container_width=True,
+    )
+
+    f = make_subplots(
         rows=1,
         cols=2,
-        subplot_titles=(
+        subplot_titles=[
             "Thermal efficiency (%)",
-            "Net power (MW)"
+            "Net power (MW)",
+        ],
+    )
+
+    pairs = [
+        [
+            100 * ra.efficiency,
+            100 * rb.efficiency,
+        ],
+        [
+            ra.net_power_mw,
+            rb.net_power_mw,
+        ],
+    ]
+
+    for j, pair in enumerate(pairs, 1):
+
+        f.add_trace(
+            go.Bar(
+                x=["A", "B"],
+                y=pair,
+                marker_color=[
+                    CYAN,
+                    ORANGE,
+                ],
+                showlegend=False,
+            ),
+            row=1,
+            col=j,
         )
-    )
-
-    fig.add_trace(
-        go.Bar(
-            x=["A", "B"],
-            y=[a["eta"], b["eta"]],
-            marker_color=[CYAN, ORANGE],
-            showlegend=False
-        ),
-        row=1,
-        col=1
-    )
-
-    fig.add_trace(
-        go.Bar(
-            x=["A", "B"],
-            y=[a["net_mw"], b["net_mw"]],
-            marker_color=[CYAN, ORANGE],
-            showlegend=False
-        ),
-        row=1,
-        col=2
-    )
 
     st.plotly_chart(
-        chart_layout(fig, 360),
-        use_container_width=True
+        style(f, 350),
+        use_container_width=True,
     )
 
-    st.subheader("Input Conditions")
-
-    inputs = pd.DataFrame({
-        "Parameter": list(LABELS.values()),
-        "Case A": [av[k] for k in BASE],
-        "Case B": [bv[k] for k in BASE]
-    })
+    st.info(
+        "A higher net power does not necessarily "
+        "mean better efficiency. When mass flow changes, "
+        "compare the specific net work as well as total MW."
+    )
 
     st.dataframe(
-        inputs.round(2),
+        pd.DataFrame({
+            "Input": list(asdict(sa)),
+            "A": list(asdict(sa).values()),
+            "B": list(asdict(sb).values()),
+        }),
         hide_index=True,
-        use_container_width=True
+        use_container_width=True,
     )
 
-    st.caption(
-        "When mass flow changes, the total power "
-        "difference cannot be attributed only "
-        "to cycle efficiency."
+# ============================================================
+# PAGE 6 - INVESTIGATIONS
+# ============================================================
+
+elif menu == "Investigations":
+
+    st.header(
+        "Parameter investigation laboratory"
     )
-
-
-# ============================================================
-# PAGE 5 - FIVE INVESTIGATIONS
-# ============================================================
-
-elif page == "Investigations":
-
-    st.subheader("Thermodynamic Investigations")
 
     st.write(
-        "Each investigation varies one parameter "
-        "while holding the others constant. "
-        "Each sweep evaluates 20 operating points."
+        "Run one-factor-at-a-time studies. "
+        "Every sweep changes one input and keeps "
+        "the remaining settings fixed."
     )
 
-    reference = st.radio(
-        "Reference configuration",
+    ref_choice = st.radio(
+        "Reference cycle",
         [
-            "Baseline",
-            "Current sidebar settings"
+            "Default baseline",
+            "Current operating point",
         ],
-        horizontal=True
+        horizontal=True,
     )
 
-    anchor = (
-        BASE
-        if reference == "Baseline"
-        else st.session_state.settings
+    reference = (
+        Settings()
+        if ref_choice == "Default baseline"
+        else x
     )
 
-    selected = st.selectbox(
-        "Investigate",
-        [
+    studies = {
+        "Boiler pressure": (
             "boiler_kpa",
+            3000,
+            15000,
+        ),
+        "Condenser pressure": (
             "condenser_kpa",
+            5,
+            50,
+        ),
+        "Turbine inlet temperature": (
             "inlet_c",
-            "eta_t",
-            "flow"
-        ],
-        format_func=lambda k: LABELS[k]
+            360,
+            600,
+        ),
+        "Turbine efficiency": (
+            "turbine_eff",
+            .60,
+            1.,
+        ),
+        "Steam mass flow": (
+            "flow_kg_s",
+            10,
+            100,
+        ),
+    }
+
+    label = st.selectbox(
+        "Investigation",
+        list(studies),
     )
 
-    @st.cache_data(show_spinner=False)
-    def sweep(key, values_tuple):
+    field, low, high = studies[label]
 
-        reference_settings = dict(
-            zip(BASE, values_tuple)
+    df = pd.DataFrame(
+        sweep(
+            reference,
+            field,
+            low,
+            high,
+            25,
         )
-
-        xs = np.linspace(
-            *LIMITS[key],
-            20
-        )
-
-        rows = []
-
-        for value in xs:
-
-            vv = reference_settings.copy()
-            vv[key] = float(value)
-
-            try:
-
-                result = solve(vv)
-
-                rows.append({
-                    "Input": value,
-                    "Efficiency (%)": result["eta"],
-                    "Net power (MW)": result["net_mw"],
-                    "Exit quality": result["q"][3],
-                    "Status": "OK"
-                })
-
-            except Exception as exc:
-
-                rows.append({
-                    "Input": value,
-                    "Efficiency (%)": np.nan,
-                    "Net power (MW)": np.nan,
-                    "Exit quality": np.nan,
-                    "Status": str(exc)[:80]
-                })
-
-        return pd.DataFrame(rows)
-
-    reference_tuple = tuple(
-        anchor[k]
-        for k in BASE
-    )
-
-    result = sweep(
-        selected,
-        reference_tuple
     )
 
     fig = make_subplots(
         rows=1,
         cols=3,
-        subplot_titles=(
-            "Efficiency (%)",
+        subplot_titles=[
+            "Thermal efficiency (%)",
             "Net power (MW)",
-            "Exit quality"
-        )
+            "Turbine exit quality",
+        ],
     )
 
     chart_variables = [
-        ("Efficiency (%)", CYAN),
-        ("Net power (MW)", ORANGE),
-        ("Exit quality", GREEN)
+        (
+            "efficiency_pct",
+            CYAN,
+        ),
+        (
+            "net_power_mw",
+            ORANGE,
+        ),
+        (
+            "exit_quality",
+            GREEN,
+        ),
     ]
 
-    for i, (variable, color) in enumerate(
+    for j, (key, color) in enumerate(
         chart_variables,
-        1
+        1,
     ):
 
         fig.add_trace(
             go.Scatter(
-                x=result["Input"],
-                y=result[variable],
+                x=df["input"],
+                y=df[key],
                 mode="lines+markers",
                 line=dict(
                     color=color,
-                    width=3
+                    width=3,
                 ),
-                marker=dict(size=6),
-                showlegend=False
+                marker=dict(
+                    size=5
+                ),
+                showlegend=False,
             ),
             row=1,
-            col=i
+            col=j,
+        )
+
+        fig.update_xaxes(
+            title_text=label,
+            row=1,
+            col=j,
         )
 
     fig.add_hline(
-        y=0.85,
+        y=.85,
         line_dash="dash",
-        line_color=RED,
+        line_color=PINK,
         row=1,
-        col=3
-    )
-
-    fig.update_xaxes(
-        title_text=LABELS[selected]
+        col=3,
     )
 
     st.plotly_chart(
-        chart_layout(fig, 400),
-        use_container_width=True
+        style(fig, 400),
+        use_container_width=True,
     )
 
-    valid = result["Status"] == "OK"
+    valid_count = (
+        df["status"] == "OK"
+    ).sum()
 
     st.caption(
-        f"Valid points: {int(valid.sum())} / 20. "
-        "Undefined quality can indicate single-phase "
-        "exhaust rather than a failed cycle."
+        f"{valid_count}/25 operating points solved. "
+        "Undefined quality means single-phase or "
+        "solver-invalid; see the status column."
     )
 
     st.dataframe(
-        result.round(4),
+        df.round(4),
         hide_index=True,
-        use_container_width=True
+        use_container_width=True,
     )
 
     st.download_button(
-        "Download Selected CSV",
-        result.to_csv(index=False).encode(),
-        f"investigation_{selected}.csv",
-        "text/csv"
+        "Download this experiment CSV",
+        df.to_csv(index=False),
+        file_name=f"rankine_{field}.csv",
+        mime="text/csv",
     )
 
-    st.subheader("Export All Five Investigations")
-
-    if st.button(
-        "Prepare All Five Investigations"
+    with st.expander(
+        "Interpret these trends"
     ):
 
-        memory = io.BytesIO()
+        interpretations = {
+            "Boiler pressure": (
+                "Raising boiler pressure often increases "
+                "efficiency, but it can reduce turbine "
+                "exit quality. Look for the efficiency-"
+                "moisture tradeoff."
+            ),
+            "Condenser pressure": (
+                "Higher condenser pressure reduces "
+                "turbine expansion and usually decreases "
+                "power and efficiency, while potentially "
+                "increasing exhaust dryness."
+            ),
+            "Turbine inlet temperature": (
+                "More inlet superheat generally raises "
+                "turbine work and may improve exhaust "
+                "dryness, but material temperature limits "
+                "matter."
+            ),
+            "Turbine efficiency": (
+                "Lower turbine isentropic efficiency yields "
+                "less specific turbine work, reducing "
+                "cycle performance."
+            ),
+            "Steam mass flow": (
+                "For fixed thermodynamic states, specific "
+                "cycle efficiency is unchanged while total "
+                "power scales linearly with mass flow."
+            ),
+        }
 
-        with ZipFile(
-            memory,
-            "w",
-            ZIP_DEFLATED
-        ) as zf:
-
-            keys = [
-                "boiler_kpa",
-                "condenser_kpa",
-                "inlet_c",
-                "eta_t",
-                "flow"
-            ]
-
-            for key in keys:
-
-                data = sweep(
-                    key,
-                    reference_tuple
-                )
-
-                zf.writestr(
-                    f"{key}.csv",
-                    data.to_csv(index=False)
-                )
-
-        st.session_state.all_sweeps_zip = (
-            memory.getvalue()
+        st.write(
+            interpretations[label]
         )
 
-    if "all_sweeps_zip" in st.session_state:
+    # Download all five investigation datasets
+    all_zip = io.BytesIO()
 
-        st.download_button(
-            "Download All Five CSV Files",
-            st.session_state.all_sweeps_zip,
-            "rankinelab_investigations.zip",
-            "application/zip"
-        )
+    with ZipFile(
+        all_zip,
+        "w",
+        ZIP_DEFLATED,
+    ) as archive:
 
-    st.info(
-        "Engineering insight: increasing boiler "
-        "pressure may improve efficiency while "
-        "reducing turbine exhaust quality."
+        for study, (
+            variable,
+            lo,
+            hi,
+        ) in studies.items():
+
+            data = pd.DataFrame(
+                sweep(
+                    reference,
+                    variable,
+                    lo,
+                    hi,
+                    25,
+                )
+            )
+
+            archive.writestr(
+                variable + ".csv",
+                data.to_csv(
+                    index=False
+                ),
+            )
+
+    st.download_button(
+        "Download all five investigations",
+        all_zip.getvalue(),
+        file_name="rankinelab_five_investigations.zip",
+        mime="application/zip",
     )
 
-
 # ============================================================
-# PAGE 6 - VALIDATION
+# PAGE 7 - VALIDATION
 # ============================================================
 
 else:
 
-    st.subheader("Thermodynamic Validation")
-
-    ideal_settings = {
-        **st.session_state.settings,
-        "eta_t": 100,
-        "eta_p": 100
-    }
-
-    ideal = solve(ideal_settings)
-
-    energy_residual = (
-        r["qin"] -
-        r["qout"] -
-        r["wn"]
+    st.header(
+        "Engineering validation and assumptions"
     )
 
-    turbine_efficiency = (
-        (r["H"][2] - r["H"][3]) /
-        (r["H"][2] - r["h4s"])
-        * 100
+    ideal = solve(
+        replace(
+            x,
+            turbine_eff=1,
+            pump_eff=1,
+        )
     )
 
-    pump_efficiency = (
-        (r["h2s"] - r["H"][0]) /
-        (r["H"][1] - r["H"][0])
-        * 100
+    eff_t = (
+        (
+            r.states[2].enthalpy_kj_kg
+            - r.states[3].enthalpy_kj_kg
+        )
+        /
+        (
+            r.states[2].enthalpy_kj_kg
+            - r.turbine_isentropic_h
+        )
     )
 
-    carnot = 100 * (
-        1 -
-        (r["T"][0]+273.15) /
-        (r["T"][2]+273.15)
+    eff_p = (
+        (
+            r.pump_isentropic_h
+            - r.states[0].enthalpy_kj_kg
+        )
+        /
+        (
+            r.states[1].enthalpy_kj_kg
+            - r.states[0].enthalpy_kj_kg
+        )
     )
 
-    checks = pd.DataFrame({
-        "Check": [
-            "First-law residual (kJ/kg)",
-            "Turbine efficiency recovered (%)",
-            "Pump efficiency recovered (%)",
-            "Actual cycle efficiency (%)",
-            "Loose Carnot bound (%)"
-        ],
+    checks = [
+        (
+            "First-law energy closure",
+            abs(r.energy_residual) < 1e-7,
+            r.energy_residual,
+            "kJ/kg",
+        ),
+        (
+            "Turbine isentropic efficiency",
+            abs(eff_t - x.turbine_eff) < 1e-7,
+            eff_t * 100,
+            "%",
+        ),
+        (
+            "Pump isentropic efficiency",
+            abs(eff_p - x.pump_eff) < 1e-7,
+            eff_p * 100,
+            "%",
+        ),
+        (
+            "Actual efficiency below loose Carnot bound",
+            r.efficiency < r.carnot_limit,
+            r.carnot_limit * 100,
+            "% bound",
+        ),
+        (
+            "Ideal-component efficiency ≥ actual",
+            ideal.efficiency + 1e-8 >= r.efficiency,
+            ideal.efficiency * 100,
+            "% ideal",
+        ),
+    ]
 
-        "Value": [
-            energy_residual,
-            turbine_efficiency,
-            pump_efficiency,
-            r["eta"],
-            carnot
-        ]
-    })
+    check_table = pd.DataFrame([
+        {
+            "Check": name,
+            "Status": (
+                "PASS"
+                if ok
+                else "REVIEW"
+            ),
+            "Value": value,
+            "Units": units,
+        }
+        for name, ok, value, units in checks
+    ])
 
     st.dataframe(
-        checks.round(8),
+        check_table.round(8),
         hide_index=True,
-        use_container_width=True
+        use_container_width=True,
     )
 
-    a, b = st.columns(2)
+    c1, c2, c3 = st.columns(3)
 
-    a.metric(
-        "Actual net power",
-        f"{r['net_mw']:.2f} MW"
+    c1.metric(
+        "Actual efficiency",
+        f"{r.efficiency*100:.3f}%",
     )
 
-    b.metric(
-        "Ideal-component net power",
-        f"{ideal['net_mw']:.2f} MW"
+    c2.metric(
+        "Ideal-component efficiency",
+        f"{ideal.efficiency*100:.3f}%",
     )
 
-    if abs(energy_residual) < 1e-6:
+    c3.metric(
+        "Energy residual",
+        f"{r.energy_residual:.2e} kJ/kg",
+    )
+
+    if all(
+        ok
+        for _, ok, _, _ in checks
+    ):
 
         st.success(
-            "First-law energy balance closes "
-            "to numerical precision."
+            "All internal consistency checks pass "
+            "for this operating point."
         )
 
     else:
 
         st.error(
-            "Energy balance requires investigation."
+            "One or more checks need attention."
         )
 
     st.warning(
-        "These are internal consistency checks, "
-        "not independent numerical validation. "
-        "Compare a full operating case against "
-        "published steam tables or a separately "
-        "solved reference problem."
-    )
-
-    st.markdown("### Governing Equations")
-
-    st.latex(
-        r"w_t=h_3-h_4,\quad "
-        r"w_p=h_2-h_1"
-    )
-
-    st.latex(
-        r"q_{in}=h_3-h_2,\quad "
-        r"q_{out}=h_4-h_1"
+        "Internal checks are NOT independent validation. "
+        "Two independently sourced textbook worked examples "
+        "and steam-table comparisons must still be recorded "
+        "in the final report. Do not invent reference values."
     )
 
     st.latex(
@@ -2169,34 +2477,51 @@ else:
     )
 
     st.latex(
-        r"\dot W_{net}=\dot m\,w_{net}"
+        r"\dot W_{net}="
+        r"\dot m\left[(h_3-h_4)-(h_2-h_1)\right]"
     )
 
-    st.markdown("### Modeling Assumptions")
+    st.markdown(
+        "#### Model assumptions"
+    )
 
     st.write(
-        "Steady-state operation; pure water; "
-        "negligible kinetic and potential energy "
-        "changes; no boiler or condenser pressure "
-        "losses; saturated liquid at the pump inlet; "
-        "specified isentropic equipment efficiencies."
+        "Steady-state and steady-flow; pure water; "
+        "saturated liquid exiting condenser; "
+        "superheated turbine inlet; no boiler or "
+        "condenser pressure drop; adiabatic pump/turbine; "
+        "negligible kinetic and potential energy changes; "
+        "specified isentropic equipment efficiencies. "
+        "Heat-transfer paths are constant-pressure. "
+        "The cycle is not a transient start-up model."
     )
 
-    st.caption(
-        "Intermediate T–s pump and turbine paths "
-        "use constant-efficiency approximations."
+    st.markdown(
+        "#### Engineering limits"
     )
 
+    st.write(
+        "The input ranges and mission thresholds are "
+        "illustrative choices for this educational "
+        "application, not manufacturer design limits. "
+        "Warning thresholds: x < 0.85 (wet exhaust), "
+        "turbine inlet > 540°C (materials caution), "
+        "condenser < 10 kPa (cooling feasibility caution). "
+        "The actual feasible limits depend on turbine "
+        "materials, moisture tolerance, ambient/cooling-"
+        "water temperature and site design. An operating "
+        "point outside these limits should be reviewed, "
+        "not assumed safe."
+    )
 
 # ============================================================
-# APPLICATION FOOTER
+# FOOTER
 # ============================================================
 
 st.divider()
 
 st.caption(
-    "RankineLab | AME 310 Educational Simulation. "
-    "Mission targets and the 0.85 exhaust-quality "
-    "limit are illustrative engineering constraints, "
-    "not universal plant specifications."
+    "RANKINELAB · AME 310 · Pure-water steam-cycle "
+    "laboratory · IF97 · Educational limits are not "
+    "equipment ratings"
 )
