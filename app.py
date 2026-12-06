@@ -1,20 +1,22 @@
-"""RankineLab: dark interactive steam-power laboratory (AME 310).
-Replace app.py only. Thermodynamics is imported from rankine_model.py.
+"""RankineLab — Steam Power Laboratory / replayable Mission Academy.
+Replace app.py. Keep rankine_model.py and requirements.txt unchanged.
 """
 import io
 import random
 import tempfile
 from dataclasses import asdict, replace
 from pathlib import Path
-from zipfile import ZIP_DEFLATED, ZipFile
+from zipfile import ZipFile, ZIP_DEFLATED
 
 import pandas as pd
 import plotly.graph_objects as go
 from plotly.subplots import make_subplots
 import streamlit as st
 import streamlit.components.v1 as components
-from rankine_model import (Settings, solve, state_rows, sweep, saturation_dome,
-                           cycle_paths, required_flow, if97_reference_checks)
+from rankine_model import (
+    Settings, solve, state_rows, sweep, saturation_dome,
+    cycle_paths, required_flow, if97_reference_checks,
+)
 
 st.set_page_config(page_title="RankineLab | Steam Power", page_icon="⚙️", layout="wide", initial_sidebar_state="collapsed")
 PAGES = ("Laboratory", "Build", "Missions", "Learn", "Compare", "Experiments", "Validation")
@@ -28,16 +30,13 @@ STUDIES = {
     "Turbine Efficiency": ("turbine_eff", .60, 1., "fraction"),
     "Steam Mass Flow": ("flow_kg_s", 10., 100., "kg/s"),
 }
-
-# Internal calculation keys stay unchanged; only user-facing columns are renamed.
 COLUMN_NAMES = {
     "input": "Input Value", "efficiency_pct": "Thermal Efficiency (%)",
     "net_power_mw": "Net Power (MW)", "net_work_kj_kg": "Specific Net Work (kJ/kg)",
     "exit_quality": "Turbine Exhaust Quality", "heat_in_mw": "Boiler Heat Input (MW)",
     "energy_residual": "Energy Balance Residual (kJ/kg)", "status": "Calculation Status",
 }
-MISSIONS = ("Power Dispatch", "Efficiency Challenge", "Balanced Optimization",
-            "Build the Cycle", "Fault Detective", "Operator Shift")
+MISSIONS = ("Power Dispatch", "Efficiency Challenge", "Balanced Optimization", "Build the Cycle", "Fault Detective", "Operator Shift")
 MISSION_DESCRIPTIONS = (
     "Deliver the required electrical power without exceeding the steam-flow limit.",
     "Improve thermal efficiency while protecting the turbine from excessive moisture.",
@@ -91,10 +90,12 @@ div[data-testid="stRadio"] div[role="radiogroup"] label{background:#172434;borde
 
 if "settings" not in st.session_state:
     st.session_state.settings = Settings()
-for k, v in {"nav":"Laboratory", "completed":set(), "mission_stage":1, "mission_insight":"",
-             "board":[None]*4, "chosen":None, "tour":0, "fault":0, "shift":0,
-             "case_a":Settings(), "case_b":replace(Settings(),inlet_c=550),
-             "wheel_seen":None, "control_error":"", "pending_nav":None}.items():
+for k, v in {
+    "nav":"Laboratory", "completed":set(), "mission_stage":1, "mission_insight":"",
+    "board":[None]*4, "chosen":None, "tour":0, "fault":0, "shift":0,
+    "case_a":Settings(), "case_b":replace(Settings(),inlet_c=550),
+    "wheel_seen":None, "control_error":"", "pending_nav":None,
+}.items():
     if k not in st.session_state:
         st.session_state[k] = v
 
@@ -118,6 +119,41 @@ def reset_controls():
     load_controls(Settings())
     st.session_state.settings = Settings()
     st.session_state.control_error = ""
+
+# ============================================================
+# NEW: REPLAY ALL SIX MISSIONS
+# ============================================================
+
+def replay_academy():
+    """Reset the entire mission campaign without changing the app."""
+
+    # Clear all six completed mission markers.
+    st.session_state.completed = set()
+
+    # Return to the first sequential mission.
+    st.session_state.mission_stage = 1
+    st.session_state.mission_insight = ""
+
+    # Reset all internal mission progress.
+    st.session_state.shift = 0
+    st.session_state.fault = 0
+
+    # Empty the four machine installation bays.
+    st.session_state.board = [None] * 4
+    st.session_state.chosen = None
+
+    # Return directly to the mission academy.
+    st.session_state.pending_nav = None
+    st.session_state.nav = "Missions"
+
+    # Clear any pending handwheel event.
+    st.session_state.wheel_seen = None
+    st.session_state.pop("pending_wheel_flow", None)
+
+    # Restore the original reference Rankine cycle.
+    reset_controls()
+
+# ============================================================
 
 if "pending_wheel_flow" in st.session_state:
     v = round(max(1., min(200., float(st.session_state.pop("pending_wheel_flow")))), 1)
@@ -210,7 +246,10 @@ def operating_controls():
     if st.session_state.control_error:
         st.error("Previous valid settings retained: "+st.session_state.control_error)
 
-# Self-contained drag wheel: real pointer/touch movement and return value to Streamlit.
+# ============================================================
+# DRAGGABLE HANDWHEEL
+# ============================================================
+
 WHEEL_HTML = r'''<!doctype html><html lang="en"><head><meta charset="utf-8"><style>
 *{box-sizing:border-box}body{margin:0;font-family:system-ui,Arial;background:#151f2d;color:#edf4f9}
 .frame{height:355px;border:1px solid #344657;border-radius:15px;overflow:hidden;text-align:center;
@@ -273,350 +312,1000 @@ window.addEventListener('message',ev=>{if(ev.data?.type!=='streamlit:render')ret
  emit('streamlit:setFrameHeight',{height:357})});
 emit('streamlit:componentReady',{apiVersion:1});emit('streamlit:setFrameHeight',{height:357});
 </script></body></html>'''
-wheel_path=Path(tempfile.gettempdir())/"rankinelab_readable_tables_wheel_v1"
+
+wheel_path=Path(tempfile.gettempdir())/"rankinelab_replay_wheel_v1"
 wheel_path.mkdir(parents=True,exist_ok=True)
 wheel_file=wheel_path/"index.html"
+
 if not wheel_file.exists() or wheel_file.read_text(encoding="utf-8")!=WHEEL_HTML:
     wheel_file.write_text(WHEEL_HTML,encoding="utf-8")
-wheel_component=components.declare_component("rankinelab_readable_tables_wheel",path=str(wheel_path))
+
+wheel_component=components.declare_component("rankinelab_replay_wheel",path=str(wheel_path))
+
+# ============================================================
+# TOP NAVIGATION
+# ============================================================
 
 st.html('''<div class="lab-head"><div class="lab-mark"><em>◉</em> RankineLab
 <span style="color:#9cabb4;font-weight:500"> / Steam Power</span></div>
 <div class="lab-head-sub">USC · AME 310 &nbsp; | &nbsp; INTERACTIVE ENGINEERING LAB</div></div>''')
+
 if st.session_state.pending_nav is not None:
     st.session_state.nav=st.session_state.pending_nav
     st.session_state.pending_nav=None
+
 page=st.radio("Navigate",PAGES,horizontal=True,label_visibility="collapsed",key="nav")
+
 if page!="Missions":
     with st.expander("⚙ OPERATING CONDITIONS / Adjust the plant",expanded=False):
         operating_controls()
+
 settings=st.session_state.settings
+
 try:
     result=solve(settings)
 except (ValueError,RuntimeError) as exc:
-    st.error("Unable to solve operating point: "+str(exc));st.stop()
+    st.error("Unable to solve operating point: "+str(exc))
+    st.stop()
+
+# ============================================================
+# LABORATORY
+# ============================================================
 
 if page=="Laboratory":
     st.html('''<div class="lab-intro"><span class="lab-eyebrow">EXPERIMENT 01 / STEAM POWER</span>
-    <h1>Turn steam into power.</h1><p>Operate a four-state steam plant and turn the real control wheel.</p></div>''')
+    <h1>Turn steam into power.</h1><p>Operate a four-state steam plant and turn the interactive control wheel.</p></div>''')
+
     q=result.states[3].quality
+
     for col,(name,value) in zip(st.columns(4),[
-        ("NET POWER",f"{result.net_power_mw:.2f} MW"),("THERMAL EFFICIENCY",f"{result.efficiency*100:.2f}%"),
-        ("STEAM FLOW",f"{settings.flow_kg_s:.1f} kg/s"),("EXHAUST QUALITY",f"x = {q:.3f}" if q is not None else "Superheated")]):
+        ("NET POWER",f"{result.net_power_mw:.2f} MW"),
+        ("THERMAL EFFICIENCY",f"{result.efficiency*100:.2f}%"),
+        ("STEAM FLOW",f"{settings.flow_kg_s:.1f} kg/s"),
+        ("EXHAUST QUALITY",f"x = {q:.3f}" if q is not None else "Superheated")
+    ]):
         col.metric(name,value)
-    for note in result.warnings:st.warning(note)
+
+    for note in result.warnings:
+        st.warning(note)
+
     st.subheader("The experiment")
     left,right=st.columns([1.02,1],gap="large")
+
     with left:
-        event=wheel_component(flow=settings.flow_kg_s,specific_work=result.net_work,
-                              key="rankinelab_drag_wheel",default=None)
+        event=wheel_component(
+            flow=settings.flow_kg_s,
+            specific_work=result.net_work,
+            key="rankinelab_drag_wheel",
+            default=None,
+        )
+
         if isinstance(event,dict) and event.get("event_id")!=st.session_state.wheel_seen:
             st.session_state.wheel_seen=event.get("event_id")
             try:
                 value=round(max(1.,min(200.,float(event["flow"]))),1)
                 if abs(value-settings.flow_kg_s)>.01:
-                    st.session_state.pending_wheel_flow=value;st.rerun()
-            except (ValueError,TypeError,KeyError):st.warning("Invalid wheel input was ignored.")
+                    st.session_state.pending_wheel_flow=value
+                    st.rerun()
+            except (ValueError,TypeError,KeyError):
+                st.warning("Invalid wheel input was ignored.")
+
         st.caption("Grab and rotate the wheel, then release to update the plant.")
+
     with right:
         st.html('''<div class="lab-card"><span class="lab-mini">LIVE ENGINEERING RESPONSE</span>
-        <h3>Turn the wheel. Change the power.</h3><p class="lab-note">The wheel changes prescribed
-        steam mass flow. At fixed states, more steam means more total work and heat transfer,
-        while thermal efficiency stays constant.</p><p class="lab-note">This is a steady-flow teaching
-        control, not a physical throttling-valve simulation.</p></div>''')
-        a,b=st.columns(2);a.metric("Turbine output",f"{result.turbine_power_mw:.2f} MW")
+        <h3>Turn the wheel. Change the power.</h3>
+        <p class="lab-note">
+        The wheel changes prescribed steam mass flow. At fixed states,
+        more steam means more total work and heat transfer,
+        while thermal efficiency stays constant.</p>
+        <p class="lab-note">This is a steady-flow teaching control,
+        not a physical throttling-valve simulation.</p></div>''')
+
+        a,b=st.columns(2)
+        a.metric("Turbine output",f"{result.turbine_power_mw:.2f} MW")
         b.metric("Boiler heat input",f"{result.heat_in_mw:.2f} MW")
+
         with st.expander("What did I learn?"):
             st.latex(r"\dot W_{net}=\dot m[(h_3-h_4)-(h_2-h_1)]")
             st.write("At fixed state properties, net power is proportional to steam mass flow.")
+
     st.subheader("Inside the power plant")
     a,b=st.columns(2,gap="large")
-    with a:st.plotly_chart(plant_chart(result),use_container_width=True)
-    with b:st.plotly_chart(ts_chart(settings,result),use_container_width=True)
+
+    with a:
+        st.plotly_chart(plant_chart(result),use_container_width=True)
+    with b:
+        st.plotly_chart(ts_chart(settings,result),use_container_width=True)
+
     st.caption("T–s dotted paths are visual guides; the four state points are calculated from IF97.")
+
     st.subheader("Component lessons")
     for col,part in zip(st.columns(4),PARTS):
-        if col.button(part+" ↗",key="lesson_"+part,use_container_width=True):lesson(part)
+        if col.button(part+" ↗",key="lesson_"+part,use_container_width=True):
+            lesson(part)
+
     st.subheader("Thermodynamic state properties")
+
     state_table=pd.DataFrame(state_rows(result)).rename(columns={
-        "State":"State Number","P (kPa)":"Pressure (kPa)","T (°C)":"Temperature (°C)",
-        "h (kJ/kg)":"Specific Enthalpy (kJ/kg)","s (kJ/kg·K)":"Specific Entropy (kJ/kg·K)",
-        "Quality":"Vapor Quality","Phase":"Thermodynamic Phase"})
+        "State":"State Number",
+        "P (kPa)":"Pressure (kPa)",
+        "T (°C)":"Temperature (°C)",
+        "h (kJ/kg)":"Specific Enthalpy (kJ/kg)",
+        "s (kJ/kg·K)":"Specific Entropy (kJ/kg·K)",
+        "Quality":"Vapor Quality",
+        "Phase":"Thermodynamic Phase"
+    })
+
     st.dataframe(state_table.round(4),hide_index=True,use_container_width=True)
-    st.download_button("Export state table CSV",state_table.to_csv(index=False),"rankinelab_state_properties.csv","text/csv")
+
+    st.download_button(
+        "Export state table CSV",
+        state_table.to_csv(index=False),
+        "rankinelab_state_properties.csv",
+        "text/csv"
+    )
+
     with st.expander("Calculate flow for target power"):
         target=st.number_input("Desired net power (MW)",1.,250.,45.,step=1.)
         st.metric("Required steam flow",f"{required_flow(target,settings):.2f} kg/s")
 
+# ============================================================
+# BUILD LAB
+# ============================================================
+
 elif page=="Build":
-    st.caption("MISSION 04 / CYCLE BUILDER");st.title("Build the power plant.")
+    st.caption("MISSION 04 / CYCLE BUILDER")
+    st.title("Build the power plant.")
     st.write("Select an equipment part, then click the corresponding installation bay.")
+
     for col,part in zip(st.columns(4),PARTS):
         used=part in st.session_state.board
-        if col.button(("✓ " if used else "+ ")+part,key="tray_"+part,disabled=used,
-                      type="primary" if st.session_state.chosen==part else "secondary",use_container_width=True):
-            st.session_state.chosen=part;st.rerun()
-    if st.session_state.chosen:st.info("Selected: **"+st.session_state.chosen+"**. Click an installation bay.")
+
+        if col.button(
+            ("✓ " if used else "+ ")+part,
+            key="tray_"+part,
+            disabled=used,
+            type="primary" if st.session_state.chosen==part else "secondary",
+            use_container_width=True
+        ):
+            st.session_state.chosen=part
+            st.rerun()
+
+    if st.session_state.chosen:
+        st.info("Selected: **"+st.session_state.chosen+"**. Click an installation bay.")
+
     def installation_slot(i):
         part=st.session_state.board[i]
         st.caption(f"SLOT {i+1:02d} · "+("LOWER LEFT","UPPER LEFT","UPPER RIGHT","LOWER RIGHT")[i])
-        if st.button(part.upper() if part else "+ INSTALL",key="build_"+str(i),
-                     type="primary" if part else "secondary",use_container_width=True):
+
+        if st.button(
+            part.upper() if part else "+ INSTALL",
+            key="build_"+str(i),
+            type="primary" if part else "secondary",
+            use_container_width=True
+        ):
             selected=st.session_state.chosen
             if selected:
-                st.session_state.board=[None if p==selected else p for p in st.session_state.board]
-                st.session_state.board[i]=selected;st.session_state.chosen=None;st.rerun()
-            if part:st.session_state.board[i]=None;st.rerun()
+                st.session_state.board=[
+                    None if p==selected else p
+                    for p in st.session_state.board
+                ]
+                st.session_state.board[i]=selected
+                st.session_state.chosen=None
+                st.rerun()
+
+            if part:
+                st.session_state.board[i]=None
+                st.rerun()
+
             st.toast("Choose a part from the tray first.")
+
     top=st.columns([1,1,1])
-    with top[0]:installation_slot(1)
-    with top[1]:st.html('<div class="lab-rail">━━ →</div>')
-    with top[2]:installation_slot(2)
+    with top[0]:
+        installation_slot(1)
+    with top[1]:
+        st.html('<div class="lab-rail">━━ →</div>')
+    with top[2]:
+        installation_slot(2)
+
     middle=st.columns([1,2,1])
-    with middle[0]:st.html('<div class="lab-rail">↑</div>')
+    with middle[0]:
+        st.html('<div class="lab-rail">↑</div>')
     with middle[1]:
         count=sum(z is not None for z in st.session_state.board)
-        st.html(f'<div class="lab-hub"><span class="lab-mini">CLOSED STEAM CYCLE</span><h3>{count} / 4 installed</h3><span class="lab-note">Pressure · Heat · Work · Condensation</span></div>')
-    with middle[2]:st.html('<div class="lab-rail">↓</div>')
+        st.html(
+            f'<div class="lab-hub"><span class="lab-mini">CLOSED STEAM CYCLE</span>'
+            f'<h3>{count} / 4 installed</h3>'
+            f'<span class="lab-note">Pressure · Heat · Work · Condensation</span></div>'
+        )
+    with middle[2]:
+        st.html('<div class="lab-rail">↓</div>')
+
     bottom=st.columns([1,1,1])
-    with bottom[0]:installation_slot(0)
-    with bottom[1]:st.html('<div class="lab-rail">← ━━</div>')
-    with bottom[2]:installation_slot(3)
+    with bottom[0]:
+        installation_slot(0)
+    with bottom[1]:
+        st.html('<div class="lab-rail">← ━━</div>')
+    with bottom[2]:
+        installation_slot(3)
+
     st.caption("Click an installed component without a tray selection to remove it.")
+
     v,z=st.columns([3,1])
+
     if v.button("VERIFY CYCLE",type="primary",use_container_width=True):
         board=st.session_state.board
-        if any(p is None for p in board):st.error("Install all four machines first.")
+
+        if any(p is None for p in board):
+            st.error("Install all four machines first.")
         elif board==list(PARTS):
             if st.session_state.mission_stage==4:
-                complete(4,"Pump → Boiler → Turbine → Condenser. Each component transfers energy differently.")
-            else:st.success("Correct assembly! Mission 4 unlocks after Missions 1–3.")
-        else:st.warning(f"{sum(a==b for a,b in zip(board,PARTS))}/4 positions correct. Liquid from the condenser enters the pump.")
+                complete(
+                    4,
+                    "Pump → Boiler → Turbine → Condenser. "
+                    "Each component transfers energy differently."
+                )
+            else:
+                st.success("Correct assembly! Mission 4 unlocks after Missions 1–3.")
+        else:
+            correct=sum(a==b for a,b in zip(board,PARTS))
+            st.warning(
+                f"{correct}/4 positions correct. "
+                "Liquid from the condenser enters the pump."
+            )
+
     if z.button("Reset assembly",use_container_width=True):
-        st.session_state.board=[None]*4;st.session_state.chosen=None;st.rerun()
+        st.session_state.board=[None]*4
+        st.session_state.chosen=None
+        st.rerun()
+
+# ============================================================
+# SEQUENTIAL MISSION ACADEMY + REPLAY BUTTON
+# ============================================================
 
 elif page=="Missions":
-    st.html('''<div class="lab-intro"><span class="lab-eyebrow">ENGINEERING ACADEMY / SIX STAGES</span>
-    <h1>Your power-plant journey.</h1><p>Complete a mission to unlock the next. Operate the plant from this page.</p></div>''')
+    st.html('''<div class="lab-intro">
+    <span class="lab-eyebrow">ENGINEERING ACADEMY / SIX STAGES</span>
+    <h1>Your power-plant journey.</h1>
+    <p>Complete a mission to unlock the next. Replay the academy whenever you're done.</p>
+    </div>''')
+
     current=st.session_state.mission_stage
-    st.progress(len(st.session_state.completed)/6,text=f"ACADEMY PROGRESS · {len(st.session_state.completed)} OF 6 COMPLETE")
+
+    st.progress(
+        len(st.session_state.completed)/6,
+        text=f"ACADEMY PROGRESS · {len(st.session_state.completed)} OF 6 COMPLETE"
+    )
+
     for start in (1,4):
         for col,n in zip(st.columns(3),range(start,start+3)):
-            if n in st.session_state.completed:status,label="complete","✓ COMPLETED"
-            elif n==current:status,label="current","● CURRENT MISSION"
-            else:status,label="locked","🔒 LOCKED"
-            col.html(f'<div class="mission-stage {status}"><div class="stage-number">STAGE {n:02d}</div><div class="stage-name">{MISSIONS[n-1]}</div><div class="stage-status">{label}</div></div>')
-    st.html(f'<div class="mission-focus"><span class="lab-eyebrow">MISSION {current:02d} / 06</span><h2>{MISSIONS[current-1]}</h2><p class="lab-note">{MISSION_DESCRIPTIONS[current-1]}</p></div>')
+
+            if n in st.session_state.completed:
+                status,label="complete","✓ COMPLETED"
+            elif n==current:
+                status,label="current","● CURRENT MISSION"
+            else:
+                status,label="locked","🔒 LOCKED"
+
+            col.html(
+                f'<div class="mission-stage {status}">'
+                f'<div class="stage-number">STAGE {n:02d}</div>'
+                f'<div class="stage-name">{MISSIONS[n-1]}</div>'
+                f'<div class="stage-status">{label}</div></div>'
+            )
+
+    st.html(
+        f'<div class="mission-focus">'
+        f'<span class="lab-eyebrow">MISSION {current:02d} / 06</span>'
+        f'<h2>{MISSIONS[current-1]}</h2>'
+        f'<p class="lab-note">{MISSION_DESCRIPTIONS[current-1]}</p></div>'
+    )
+
+    # Always-visible controls when working on a mission.
     if current not in st.session_state.completed:
-        st.html('''<div class="control-heading"><div class="control-title">⚙ OPERATING CONDITIONS / MISSION CONTROL</div>
+        st.html('''<div class="control-heading">
+        <div class="control-title">⚙ OPERATING CONDITIONS / MISSION CONTROL</div>
         <div class="control-description">Always visible · Live settings</div></div>''')
-        with st.container(border=True):operating_controls()
+
+        with st.container(border=True):
+            operating_controls()
+
     settings=st.session_state.settings
-    try:result=solve(settings)
-    except (ValueError,RuntimeError) as exc:st.error(str(exc));st.stop()
+
+    try:
+        result=solve(settings)
+    except (ValueError,RuntimeError) as exc:
+        st.error(str(exc))
+        st.stop()
+
     if current in st.session_state.completed:
+
         st.success(f"MISSION {current:02d} COMPLETE")
-        if st.session_state.mission_insight:st.info("**What you learned:** "+st.session_state.mission_insight)
+
+        if st.session_state.mission_insight:
+            st.info("**What you learned:** "+st.session_state.mission_insight)
+
         if current<6:
-            if st.button(f"CONTINUE TO MISSION {current+1:02d} →",type="primary",use_container_width=True):
-                st.session_state.mission_stage+=1;st.session_state.mission_insight="";st.rerun()
+            if st.button(
+                f"CONTINUE TO MISSION {current+1:02d} →",
+                type="primary",
+                use_container_width=True
+            ):
+                st.session_state.mission_stage+=1
+                st.session_state.mission_insight=""
+                st.rerun()
+
         else:
-            st.header("Academy completed 🏆")
-            st.write("All six engineering missions completed.")
+            # =================================================
+            # NEW: REPLAY ACADEMY COMPLETION SCREEN
+            # =================================================
+
+            st.html('''
+            <div class="lab-card" style="text-align:center;margin:18px 0">
+
+                <span class="lab-eyebrow">
+                    ALL SIX STAGES COMPLETE
+                </span>
+
+                <h2 style="margin:12px 0">
+                    🏆 Academy Completed
+                </h2>
+
+                <p class="lab-note">
+                    You successfully operated, optimized,
+                    assembled and diagnosed the Rankine cycle.
+                </p>
+
+            </div>
+            ''')
+
+            st.button(
+                "↺ REPLAY ACADEMY · START FROM MISSION 01",
+                on_click=replay_academy,
+                type="primary",
+                use_container_width=True,
+                key="replay_after_win"
+            )
+
+            st.caption(
+                "Replay resets mission progress, the cycle builder, "
+                "operator checkpoints and operating values. "
+                "Your other pages remain available."
+            )
+
     else:
-        q=result.states[3].quality;dry=q is None or q>=.85
+        q=result.states[3].quality
+        dry=q is None or q>=.85
+
+        # ----------------------------------------------------
+        # MISSIONS 1–3: OPERATING TARGETS
+        # ----------------------------------------------------
+
         if current in (1,2,3):
-            rules={1:[("Net power ≥ 45 MW",result.net_power_mw>=45),("Steam flow ≤ 55 kg/s",settings.flow_kg_s<=55)],
-                2:[("Thermal efficiency ≥ 36%",result.efficiency>=.36),("Exhaust quality ≥ 0.85 or superheated",dry)],
-                3:[("Net power ≥ 45 MW",result.net_power_mw>=45),("Efficiency ≥ 36%",result.efficiency>=.36),
-                   ("Acceptable exhaust moisture",dry),("Steam flow ≤ 60 kg/s",settings.flow_kg_s<=60)]}[current]
+            rules={
+                1:[
+                    ("Net power ≥ 45 MW",result.net_power_mw>=45),
+                    ("Steam flow ≤ 55 kg/s",settings.flow_kg_s<=55)
+                ],
+                2:[
+                    ("Thermal efficiency ≥ 36%",result.efficiency>=.36),
+                    ("Exhaust quality ≥ 0.85 or superheated",dry)
+                ],
+                3:[
+                    ("Net power ≥ 45 MW",result.net_power_mw>=45),
+                    ("Efficiency ≥ 36%",result.efficiency>=.36),
+                    ("Acceptable exhaust moisture",dry),
+                    ("Steam flow ≤ 60 kg/s",settings.flow_kg_s<=60)
+                ]
+            }[current]
+
             st.subheader("Live mission targets")
+
             for name,passed in rules:
-                st.html(f'<div class="target-row"><span>{name}</span><span class="{"target-pass" if passed else "target-fail"}">{"PASS ✓" if passed else "NOT YET"}</span></div>')
+                css="target-pass" if passed else "target-fail"
+                label="PASS ✓" if passed else "NOT YET"
+
+                st.html(
+                    f'<div class="target-row"><span>{name}</span>'
+                    f'<span class="{css}">{label}</span></div>'
+                )
+
             a,b,c=st.columns(3)
             a.metric("NET POWER",f"{result.net_power_mw:.2f} MW")
             b.metric("EFFICIENCY",f"{result.efficiency*100:.2f}%")
             c.metric("STEAM FLOW",f"{settings.flow_kg_s:.1f} kg/s")
+
             if st.button("CHECK MY DESIGN →",type="primary",use_container_width=True):
                 if all(p for _,p in rules):
-                    insight={1:"At fixed states, net power scales with mass flow.",
-                             2:"Higher efficiency can compete with turbine moisture limits.",
-                             3:"Optimizing a real plant involves multiple constraints."}
+                    insight={
+                        1:"At fixed states, net power scales with mass flow.",
+                        2:"Higher efficiency can compete with turbine moisture limits.",
+                        3:"Optimizing a real plant involves multiple constraints."
+                    }
                     complete(current,insight[current])
-                else:st.error("Not all targets are met. Adjust the controls above and retry.")
+                else:
+                    st.error("Not all targets are met. Adjust the controls above and retry.")
+
+        # ----------------------------------------------------
+        # MISSION 4: PLANT ASSEMBLY
+        # ----------------------------------------------------
+
         elif current==4:
             st.write("Open Build and assemble all four components.")
-            if st.button("OPEN CYCLE BUILDER →",type="primary",use_container_width=True):
-                st.session_state.pending_nav="Build";st.rerun()
+
+            if st.button(
+                "OPEN CYCLE BUILDER →",
+                type="primary",
+                use_container_width=True
+            ):
+                st.session_state.pending_nav="Build"
+                st.rerun()
+
+        # ----------------------------------------------------
+        # MISSION 5: FAULT DIAGNOSIS
+        # ----------------------------------------------------
+
         elif current==5:
-            cases=[(replace(Settings(),turbine_eff=.65),"Turbine efficiency decreased"),
-                   (replace(Settings(),condenser_kpa=40),"Condenser pressure increased"),
-                   (replace(Settings(),inlet_c=390),"Turbine inlet temperature decreased")]
+            cases=[
+                (replace(Settings(),turbine_eff=.65),"Turbine efficiency decreased"),
+                (replace(Settings(),condenser_kpa=40),"Condenser pressure increased"),
+                (replace(Settings(),inlet_c=390),"Turbine inlet temperature decreased")
+            ]
+
             if st.button("Generate another fault"):
-                st.session_state.fault=random.randrange(3);st.rerun()
+                st.session_state.fault=random.randrange(3)
+                st.rerun()
+
             faulty,correct=cases[st.session_state.fault]
             normal,damaged=solve(Settings()),solve(faulty)
-            fault_table=pd.DataFrame({"Measurement":["Condenser Pressure (kPa)","Inlet Temperature (°C)",
-                "Turbine Efficiency (%)","Net Power (MW)"],"Healthy Reference":[10,480,85,normal.net_power_mw],
-                "Underperforming Plant":[faulty.condenser_kpa,faulty.inlet_c,100*faulty.turbine_eff,damaged.net_power_mw]})
-            st.dataframe(fault_table.round(3),hide_index=True,use_container_width=True)
+
+            fault_table=pd.DataFrame({
+                "Measurement":[
+                    "Condenser Pressure (kPa)",
+                    "Inlet Temperature (°C)",
+                    "Turbine Efficiency (%)",
+                    "Net Power (MW)"
+                ],
+                "Healthy Reference":[10,480,85,normal.net_power_mw],
+                "Underperforming Plant":[
+                    faulty.condenser_kpa,
+                    faulty.inlet_c,
+                    100*faulty.turbine_eff,
+                    damaged.net_power_mw
+                ]
+            })
+
+            st.dataframe(
+                fault_table.round(3),
+                hide_index=True,
+                use_container_width=True
+            )
+
             guess=st.radio("Identify the fault",[case[1] for case in cases])
-            if st.button("SUBMIT DIAGNOSIS →",type="primary",use_container_width=True):
-                if guess==correct:complete(5,"Compare measurements with healthy reference values before diagnosing loss of power.")
-                else:st.error("Compare all sensor readings against the reference.")
+
+            if st.button(
+                "SUBMIT DIAGNOSIS →",
+                type="primary",
+                use_container_width=True
+            ):
+                if guess==correct:
+                    complete(
+                        5,
+                        "Compare measurements with healthy reference values "
+                        "before diagnosing loss of power."
+                    )
+                else:
+                    st.error("Compare all sensor readings against the reference.")
+
+        # ----------------------------------------------------
+        # MISSION 6: OPERATOR SHIFT
+        # ----------------------------------------------------
+
         else:
-            steps=[("Morning Demand",40,45,None),("Peak Demand",55,60,None),("Efficiency Shift",None,70,.36)]
+            steps=[
+                ("Morning Demand",40,45,None),
+                ("Peak Demand",55,60,None),
+                ("Efficiency Shift",None,70,.36)
+            ]
+
             step=st.session_state.shift
+
             if step>=3:
-                complete(6,"Plant operators respond to changing power, efficiency and flow targets.")
+                complete(
+                    6,
+                    "Plant operators respond to changing power, "
+                    "efficiency and flow targets."
+                )
+
             label,min_power,max_flow,min_eta=steps[step]
-            st.progress(step/3,text=f"OPERATOR CHECKPOINT {step+1} / 3")
+
+            st.progress(
+                step/3,
+                text=f"OPERATOR CHECKPOINT {step+1} / 3"
+            )
+
             st.subheader(label)
+
             if min_power is not None:
-                st.write(f"Net output ≥ {min_power} MW; steam flow ≤ {max_flow} kg/s.")
-                passed=result.net_power_mw>=min_power and settings.flow_kg_s<=max_flow
+                st.write(
+                    f"Net output ≥ {min_power} MW; "
+                    f"steam flow ≤ {max_flow} kg/s."
+                )
+
+                passed=(
+                    result.net_power_mw>=min_power
+                    and settings.flow_kg_s<=max_flow
+                )
             else:
-                st.write(f"Efficiency ≥ 36%; flow ≤ {max_flow} kg/s; acceptable exhaust quality.")
-                passed=result.efficiency>=min_eta and settings.flow_kg_s<=max_flow and dry
+                st.write(
+                    f"Efficiency ≥ 36%; flow ≤ {max_flow} kg/s; "
+                    "acceptable exhaust quality."
+                )
+
+                passed=(
+                    result.efficiency>=min_eta
+                    and settings.flow_kg_s<=max_flow
+                    and dry
+                )
+
             a,b,c=st.columns(3)
             a.metric("NET POWER",f"{result.net_power_mw:.2f} MW")
             b.metric("EFFICIENCY",f"{result.efficiency*100:.2f}%")
             c.metric("STEAM FLOW",f"{settings.flow_kg_s:.1f} kg/s")
-            if st.button("APPROVE CHECKPOINT →",type="primary",use_container_width=True):
+
+            if st.button(
+                "APPROVE CHECKPOINT →",
+                type="primary",
+                use_container_width=True
+            ):
                 if passed:
                     st.session_state.shift+=1
+
                     if st.session_state.shift>=3:
-                        complete(6,"Plant operators balance changing power, flow and efficiency constraints.")
-                    else:st.rerun()
-                else:st.error("Current operating conditions do not satisfy this checkpoint.")
+                        complete(
+                            6,
+                            "Plant operators balance changing power, "
+                            "flow and efficiency constraints."
+                        )
+                    else:
+                        st.rerun()
+                else:
+                    st.error(
+                        "Current operating conditions do not "
+                        "satisfy this checkpoint."
+                    )
+
+# ============================================================
+# GUIDED LEARNING
+# ============================================================
 
 elif page=="Learn":
-    st.caption("GUIDED TOUR");st.title("Follow the water.")
-    i=st.session_state.tour;part=PARTS[i];path,eq,desc=LESSONS[part]
+    st.caption("GUIDED TOUR")
+    st.title("Follow the water.")
+
+    i=st.session_state.tour
+    part=PARTS[i]
+    path,eq,desc=LESSONS[part]
+
     st.progress((i+1)/4,text=f"STEP {i+1}/4 · {part}")
+
     a,b=st.columns(2)
-    with a:st.plotly_chart(plant_chart(result,focus=i),use_container_width=True)
+
+    with a:
+        st.plotly_chart(
+            plant_chart(result,focus=i),
+            use_container_width=True
+        )
     with b:
-        st.subheader(f"{part} · States {path}");st.write(desc);st.latex(eq)
+        st.subheader(f"{part} · States {path}")
+        st.write(desc)
+        st.latex(eq)
         st.info("**What you learned:** "+desc)
-        if st.button("Open lesson"):lesson(part)
+
+        if st.button("Open lesson"):
+            lesson(part)
+
     prev,nxt=st.columns(2)
-    if prev.button("← Previous",disabled=i==0,use_container_width=True):
-        st.session_state.tour-=1;st.rerun()
-    if nxt.button("Next →",disabled=i==3,use_container_width=True):
-        st.session_state.tour+=1;st.rerun()
+
+    if prev.button(
+        "← Previous",
+        disabled=i==0,
+        use_container_width=True
+    ):
+        st.session_state.tour-=1
+        st.rerun()
+
+    if nxt.button(
+        "Next →",
+        disabled=i==3,
+        use_container_width=True
+    ):
+        st.session_state.tour+=1
+        st.rerun()
+
+# ============================================================
+# COMPARE
+# ============================================================
 
 elif page=="Compare":
-    st.caption("OPERATING STRATEGY STUDIO");st.title("Compare operating conditions.")
+    st.caption("OPERATING STRATEGY STUDIO")
+    st.title("Compare operating conditions.")
+
     a,b=st.columns(2)
+
     if a.button("Save current as Case A",use_container_width=True):
-        st.session_state.case_a=settings;st.rerun()
+        st.session_state.case_a=settings
+        st.rerun()
+
     if b.button("Save current as Case B",use_container_width=True):
-        st.session_state.case_b=settings;st.rerun()
-    presets={"Saved Case A":st.session_state.case_a,"Saved Case B":st.session_state.case_b,
-             "Baseline":Settings(),"Hotter Turbine Inlet":replace(Settings(),inlet_c=550),
-             "Lower Condenser Pressure":replace(Settings(),condenser_kpa=5),
-             "Ideal Components":replace(Settings(),turbine_eff=1.,pump_eff=1.),
-             "High-Performance Scenario":Settings(12000,5,600,50,.85,.85)}
+        st.session_state.case_b=settings
+        st.rerun()
+
+    presets={
+        "Saved Case A":st.session_state.case_a,
+        "Saved Case B":st.session_state.case_b,
+        "Baseline":Settings(),
+        "Hotter Turbine Inlet":replace(Settings(),inlet_c=550),
+        "Lower Condenser Pressure":replace(Settings(),condenser_kpa=5),
+        "Ideal Components":replace(Settings(),turbine_eff=1.,pump_eff=1.),
+        "High-Performance Scenario":Settings(12000,5,600,50,.85,.85)
+    }
+
     sa=presets[a.selectbox("Scenario A",list(presets),index=0)]
     sb=presets[b.selectbox("Scenario B",list(presets),index=1)]
+
     ra,rb=solve(sa),solve(sb)
-    rows=[("Thermal Efficiency (%)",ra.efficiency*100,rb.efficiency*100),
-          ("Net Power (MW)",ra.net_power_mw,rb.net_power_mw),
-          ("Specific Net Work (kJ/kg)",ra.net_work,rb.net_work),
-          ("Boiler Heat Input (MW)",ra.heat_in_mw,rb.heat_in_mw),
-          ("Steam Mass Flow (kg/s)",sa.flow_kg_s,sb.flow_kg_s)]
-    comparison=pd.DataFrame([{"Performance Metric":n,"Case A":av,"Case B":bv,
-          "Change from A to B (%)":100*(bv-av)/av if av else None} for n,av,bv in rows])
-    st.dataframe(comparison.round(3),hide_index=True,use_container_width=True)
-    fig=make_subplots(rows=1,cols=2,subplot_titles=["Thermal Efficiency (%)","Net Power (MW)"])
-    for i,values in enumerate(([ra.efficiency*100,rb.efficiency*100],[ra.net_power_mw,rb.net_power_mw]),1):
-        fig.add_trace(go.Bar(x=["A","B"],y=values,marker_color=["#78a8cf",COPPER],showlegend=False),row=1,col=i)
-    st.plotly_chart(chart_style(fig,340),use_container_width=True)
-    st.info("Higher net power does not necessarily mean higher thermal efficiency.")
+
+    rows=[
+        ("Thermal Efficiency (%)",ra.efficiency*100,rb.efficiency*100),
+        ("Net Power (MW)",ra.net_power_mw,rb.net_power_mw),
+        ("Specific Net Work (kJ/kg)",ra.net_work,rb.net_work),
+        ("Boiler Heat Input (MW)",ra.heat_in_mw,rb.heat_in_mw),
+        ("Steam Mass Flow (kg/s)",sa.flow_kg_s,sb.flow_kg_s)
+    ]
+
+    comparison=pd.DataFrame([
+        {
+            "Performance Metric":n,
+            "Case A":av,
+            "Case B":bv,
+            "Change from A to B (%)":100*(bv-av)/av if av else None
+        }
+        for n,av,bv in rows
+    ])
+
+    st.dataframe(
+        comparison.round(3),
+        hide_index=True,
+        use_container_width=True
+    )
+
+    fig=make_subplots(
+        rows=1,
+        cols=2,
+        subplot_titles=["Thermal Efficiency (%)","Net Power (MW)"]
+    )
+
+    for i,values in enumerate(
+        (
+            [ra.efficiency*100,rb.efficiency*100],
+            [ra.net_power_mw,rb.net_power_mw]
+        ),
+        1
+    ):
+        fig.add_trace(
+            go.Bar(
+                x=["A","B"],
+                y=values,
+                marker_color=["#78a8cf",COPPER],
+                showlegend=False
+            ),
+            row=1,
+            col=i
+        )
+
+    st.plotly_chart(
+        chart_style(fig,340),
+        use_container_width=True
+    )
+
+    st.info(
+        "Higher net power does not necessarily mean "
+        "higher thermal efficiency."
+    )
+
+# ============================================================
+# FIVE INVESTIGATIONS
+# ============================================================
 
 elif page=="Experiments":
-    st.caption("PARAMETRIC INVESTIGATIONS");st.title("Explore the thermodynamics.")
-    reference=st.radio("Reference",["Baseline","Current Plant"],horizontal=True)
+    st.caption("PARAMETRIC INVESTIGATIONS")
+    st.title("Explore the thermodynamics.")
+
+    reference=st.radio(
+        "Reference",
+        ["Baseline","Current Plant"],
+        horizontal=True
+    )
+
     base=Settings() if reference=="Baseline" else settings
-    study_name=st.selectbox("Investigation",list(STUDIES))
+
+    study_name=st.selectbox(
+        "Investigation",
+        list(STUDIES)
+    )
+
     field,low,high,unit=STUDIES[study_name]
     raw=pd.DataFrame(sweep(base,field,low,high,25))
-    fig=make_subplots(rows=1,cols=3,subplot_titles=["Thermal Efficiency (%)","Net Power (MW)","Exhaust Quality"])
-    for i,(column,color) in enumerate((("efficiency_pct",COPPER),("net_power_mw","#6fa9c1"),
-                                       ("exit_quality","#6cb7a0")),1):
-        fig.add_trace(go.Scatter(x=raw["input"],y=raw[column],mode="lines+markers",showlegend=False,
-                      line=dict(color=color,width=3),marker=dict(size=4)),row=1,col=i)
-        fig.update_xaxes(title_text=f"{study_name} ({unit})",row=1,col=i)
-    fig.add_hline(y=.85,line_dash="dot",line_color="#ce695c",row=1,col=3)
-    st.plotly_chart(chart_style(fig,395),use_container_width=True)
+
+    fig=make_subplots(
+        rows=1,
+        cols=3,
+        subplot_titles=[
+            "Thermal Efficiency (%)",
+            "Net Power (MW)",
+            "Exhaust Quality"
+        ]
+    )
+
+    variables=(
+        ("efficiency_pct",COPPER),
+        ("net_power_mw","#6fa9c1"),
+        ("exit_quality","#6cb7a0")
+    )
+
+    for i,(column,color) in enumerate(variables,1):
+        fig.add_trace(
+            go.Scatter(
+                x=raw["input"],
+                y=raw[column],
+                mode="lines+markers",
+                showlegend=False,
+                line=dict(color=color,width=3),
+                marker=dict(size=4)
+            ),
+            row=1,
+            col=i
+        )
+
+        fig.update_xaxes(
+            title_text=f"{study_name} ({unit})",
+            row=1,
+            col=i
+        )
+
+    fig.add_hline(
+        y=.85,
+        line_dash="dot",
+        line_color="#ce695c",
+        row=1,
+        col=3
+    )
+
+    st.plotly_chart(
+        chart_style(fig,395),
+        use_container_width=True
+    )
+
     valid=int((raw["status"]=="OK").sum())
-    st.caption(f"{valid}/25 valid operating points. Invalid cases have a calculation-status explanation.")
+    st.caption(
+        f"{valid}/25 valid operating points. "
+        "Invalid cases have a calculation-status explanation."
+    )
 
-    # Rename the dataframe AFTER plotting.
-    # All underlying calculations retain their original keys.
     readable=raw.rename(columns=COLUMN_NAMES)
-    readable=readable.rename(columns={"Input Value":f"{study_name} ({unit})"})
-    st.dataframe(readable.round(4),hide_index=True,use_container_width=True)
+    readable=readable.rename(
+        columns={"Input Value":f"{study_name} ({unit})"}
+    )
 
-    st.download_button("Download investigation CSV",readable.to_csv(index=False),
-                       field+"_investigation.csv","text/csv")
-    insights={"boiler_kpa":"Boiler pressure influences efficiency and turbine-exhaust moisture.",
-              "condenser_kpa":"Higher condenser back pressure reduces turbine expansion work.",
-              "inlet_c":"Superheat affects turbine work, efficiency and exhaust quality.",
-              "turbine_eff":"Turbine losses reduce shaft work; greater extraction can produce wetter exhaust.",
-              "flow_kg_s":"At fixed states, MW scales with flow while efficiency and quality remain constant."}
-    st.info("**What you learned:** "+insights[field])
+    st.dataframe(
+        readable.round(4),
+        hide_index=True,
+        use_container_width=True
+    )
+
+    st.download_button(
+        "Download investigation CSV",
+        readable.to_csv(index=False),
+        field+"_investigation.csv",
+        "text/csv"
+    )
+
+    insights={
+        "boiler_kpa":"Boiler pressure influences efficiency and turbine-exhaust moisture.",
+        "condenser_kpa":"Higher condenser back pressure reduces turbine expansion work.",
+        "inlet_c":"Superheat affects turbine work, efficiency and exhaust quality.",
+        "turbine_eff":"Turbine losses reduce shaft work; greater extraction can produce wetter exhaust.",
+        "flow_kg_s":"At fixed states, MW scales with flow while efficiency and quality remain constant."
+    }
+
+    st.info(
+        "**What you learned:** "+insights[field]
+    )
+
     archive_stream=io.BytesIO()
+
     with ZipFile(archive_stream,"w",ZIP_DEFLATED) as archive:
         for name,(variable,lo,hi,u) in STUDIES.items():
-            study=pd.DataFrame(sweep(base,variable,lo,hi,25)).rename(columns=COLUMN_NAMES)
-            study=study.rename(columns={"Input Value":f"{name} ({u})"})
-            archive.writestr(variable+"_investigation.csv",study.to_csv(index=False))
-    st.download_button("Export all five investigations (ZIP)",archive_stream.getvalue(),
-                       "rankinelab_five_investigations.zip","application/zip")
+            study=pd.DataFrame(
+                sweep(base,variable,lo,hi,25)
+            ).rename(columns=COLUMN_NAMES)
+
+            study=study.rename(
+                columns={"Input Value":f"{name} ({u})"}
+            )
+
+            archive.writestr(
+                variable+"_investigation.csv",
+                study.to_csv(index=False)
+            )
+
+    st.download_button(
+        "Export all five investigations (ZIP)",
+        archive_stream.getvalue(),
+        "rankinelab_five_investigations.zip",
+        "application/zip"
+    )
+
+# ============================================================
+# VALIDATION
+# ============================================================
 
 else:
-    st.caption("ENGINEERING VERIFICATION");st.title("Can we trust the results?")
-    ideal=solve(replace(settings,turbine_eff=1.,pump_eff=1.))
-    h=[s.enthalpy_kj_kg for s in result.states]
-    eta_t=(h[2]-h[3])/(h[2]-result.turbine_isentropic_h)
-    eta_p=(result.pump_isentropic_h-h[0])/(h[1]-h[0])
-    checks=[("First-law energy closure",abs(result.energy_residual)<1e-7,result.energy_residual,"kJ/kg"),
-            ("Turbine efficiency recovery",abs(eta_t-settings.turbine_eff)<1e-7,eta_t*100,"%"),
-            ("Pump efficiency recovery",abs(eta_p-settings.pump_eff)<1e-7,eta_p*100,"%"),
-            ("Below loose Carnot upper bound",result.efficiency<result.carnot_limit,result.carnot_limit*100,"%"),
-            ("Ideal equipment efficiency not lower",ideal.efficiency+1e-8>=result.efficiency,ideal.efficiency*100,"%")]
+    st.caption("ENGINEERING VERIFICATION")
+    st.title("Can we trust the results?")
+
+    ideal=solve(
+        replace(
+            settings,
+            turbine_eff=1.,
+            pump_eff=1.
+        )
+    )
+
+    h=[
+        s.enthalpy_kj_kg
+        for s in result.states
+    ]
+
+    eta_t=(
+        (h[2]-h[3])/
+        (h[2]-result.turbine_isentropic_h)
+    )
+
+    eta_p=(
+        (result.pump_isentropic_h-h[0])/
+        (h[1]-h[0])
+    )
+
+    checks=[
+        (
+            "First-law energy closure",
+            abs(result.energy_residual)<1e-7,
+            result.energy_residual,
+            "kJ/kg"
+        ),
+        (
+            "Turbine efficiency recovery",
+            abs(eta_t-settings.turbine_eff)<1e-7,
+            eta_t*100,
+            "%"
+        ),
+        (
+            "Pump efficiency recovery",
+            abs(eta_p-settings.pump_eff)<1e-7,
+            eta_p*100,
+            "%"
+        ),
+        (
+            "Below loose Carnot upper bound",
+            result.efficiency<result.carnot_limit,
+            result.carnot_limit*100,
+            "%"
+        ),
+        (
+            "Ideal equipment efficiency not lower",
+            ideal.efficiency+1e-8>=result.efficiency,
+            ideal.efficiency*100,
+            "%"
+        )
+    ]
+
     st.subheader("01 / Internal consistency")
-    st.dataframe(pd.DataFrame([{"Engineering Check":name,"Result":"PASS" if ok else "REVIEW",
-         "Calculated Value":v,"Units":u} for name,ok,v,u in checks]).round(8),hide_index=True,use_container_width=True)
-    if all(ok for _,ok,_,_ in checks):st.success("All internal consistency checks passed.")
-    else:st.error("One or more internal checks require investigation.")
+
+    st.dataframe(
+        pd.DataFrame([
+            {
+                "Engineering Check":name,
+                "Result":"PASS" if ok else "REVIEW",
+                "Calculated Value":v,
+                "Units":u
+            }
+            for name,ok,v,u in checks
+        ]).round(8),
+        hide_index=True,
+        use_container_width=True
+    )
+
+    if all(ok for _,ok,_,_ in checks):
+        st.success("All internal consistency checks passed.")
+    else:
+        st.error("One or more internal checks require investigation.")
+
     st.subheader("02 / Published IF97 property reference points")
+
     try:
         ref=pd.DataFrame(if97_reference_checks()).rename(columns={
-          "Pressure (MPa)":"Pressure (MPa)","Temperature (K)":"Temperature (K)",
-          "h reference":"Reference Enthalpy (kJ/kg)","h computed":"Calculated Enthalpy (kJ/kg)",
-          "h error (%)":"Enthalpy Error (%)", "s reference":"Reference Entropy (kJ/kg·K)",
-          "s computed":"Calculated Entropy (kJ/kg·K)","s error (%)":"Entropy Error (%)",
-          "PASS":"Reference Check Passed"})
-        st.dataframe(ref.round(7),hide_index=True,use_container_width=True)
-        if ref["Reference Check Passed"].all():st.success("IF97 property reference checks passed.")
-        else:st.error("At least one IF97 comparison failed.")
-    except (ValueError,RuntimeError) as exc:st.error(str(exc))
+            "Pressure (MPa)":"Pressure (MPa)",
+            "Temperature (K)":"Temperature (K)",
+            "h reference":"Reference Enthalpy (kJ/kg)",
+            "h computed":"Calculated Enthalpy (kJ/kg)",
+            "h error (%)":"Enthalpy Error (%)",
+            "s reference":"Reference Entropy (kJ/kg·K)",
+            "s computed":"Calculated Entropy (kJ/kg·K)",
+            "s error (%)":"Entropy Error (%)",
+            "PASS":"Reference Check Passed"
+        })
+
+        st.dataframe(
+            ref.round(7),
+            hide_index=True,
+            use_container_width=True
+        )
+
+        if ref["Reference Check Passed"].all():
+            st.success("IF97 property reference checks passed.")
+        else:
+            st.error("At least one IF97 comparison failed.")
+
+    except (ValueError,RuntimeError) as exc:
+        st.error(str(exc))
+
     st.subheader("03 / Baseline reference")
+
     baseline=solve(Settings())
     a,b,c=st.columns(3)
-    a.metric("Net Power",f"{baseline.net_power_mw:.3f} MW")
-    b.metric("Thermal Efficiency",f"{baseline.efficiency:.3%}")
-    c.metric("First-law Residual",f"{baseline.energy_residual:.2e} kJ/kg")
-    st.warning("These checks do not replace an independent complete Rankine-cycle textbook worked example.")
-    st.latex(r"\eta_{th}=\frac{(h_3-h_4)-(h_2-h_1)}{h_3-h_2}")
+
+    a.metric(
+        "Net Power",
+        f"{baseline.net_power_mw:.3f} MW"
+    )
+
+    b.metric(
+        "Thermal Efficiency",
+        f"{baseline.efficiency:.3%}"
+    )
+
+    c.metric(
+        "First-law Residual",
+        f"{baseline.energy_residual:.2e} kJ/kg"
+    )
+
+    st.warning(
+        "These checks do not replace an independent "
+        "complete Rankine-cycle textbook worked example."
+    )
+
+    st.latex(
+        r"\eta_{th}=\frac{(h_3-h_4)-(h_2-h_1)}{h_3-h_2}"
+    )
+
     with st.expander("Model assumptions and limitations"):
-        st.write("Steady-state, steady-flow water cycle using IF97 properties. Saturated-liquid condenser outlet, "
-                 "superheated turbine inlet, adiabatic turbine/pump with isentropic efficiencies, no modeled "
-                 "boiler or condenser pressure drop. The wheel changes prescribed mass flow rather than valve "
-                 "throttling; T–s intermediate segments are schematic.")
+        st.write(
+            "Steady-state, steady-flow water cycle using IF97 "
+            "properties. Saturated-liquid condenser outlet, "
+            "superheated turbine inlet, adiabatic turbine/pump "
+            "with isentropic efficiencies, no modeled boiler "
+            "or condenser pressure drop. The wheel changes "
+            "prescribed mass flow rather than valve throttling; "
+            "T–s intermediate segments are schematic."
+        )
+
+# ============================================================
+# FOOTER
+# ============================================================
 
 st.html('''<div style="border-top:1px solid #344354;margin-top:35px;padding-top:15px;
-font-size:12px;color:#93a7b8">RANKINELAB / AME 310 / FOUR-STATE STEAM POWER LABORATORY / IAPWS-IF97</div>''')
+font-size:12px;color:#93a7b8">RANKINELAB / AME 310 /
+FOUR-STATE STEAM POWER LABORATORY / IAPWS-IF97</div>''')
