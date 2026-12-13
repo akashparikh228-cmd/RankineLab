@@ -153,20 +153,45 @@ def sweep(base, field, low, high, points=25):
                          "net_work_kj_kg":None,"exit_quality":None,
                          "heat_in_mw":None,"energy_residual":None,"status":str(exc)[:90]})
     return rows
-
 def saturation_dome(n=110):
-    data=[]
-    for i in range(n):
-        tc=2+368*i/(n-1)
-        T=tc+273.15
-        try:
-            sl=prop("S","T",T,"Q",0)/1000
-            sg=prop("S","T",T,"Q",1)/1000
-            data.append((sl,sg,tc))
-        except (ValueError,RuntimeError):
-            continue
-    return data
+    """Generate the water saturation dome through the critical point."""
 
+    data = []
+
+    # Original saturation curve plus extra near-critical points.
+    temperatures = [
+        2 + 368 * i / (n - 1)
+        for i in range(n)
+    ]
+
+    temperatures += [
+        371.0,
+        372.0,
+        373.0,
+        373.5,
+        373.8,
+        373.9,
+        373.94
+    ]
+
+    for tc in temperatures:
+        T = tc + 273.15
+
+        try:
+            sl = prop("S", "T", T, "Q", 0) / 1000
+            sg = prop("S", "T", T, "Q", 1) / 1000
+
+            data.append((sl, sg, tc))
+
+        except (ValueError, RuntimeError):
+            continue
+
+    # Published approximate critical-point properties of water:
+    # Tcrit = 373.946°C, scrit ≈ 4.412 kJ/(kg·K).
+    # At the critical point, saturated-liquid and vapor branches meet.
+    data.append((4.412, 4.412, 373.946))
+
+    return data
 def cycle_paths(x, n=20):
     """Straight guides connecting calculated endpoints, NOT exact process trajectories."""
     r=solve(x)
